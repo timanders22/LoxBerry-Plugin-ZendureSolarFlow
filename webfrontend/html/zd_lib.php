@@ -505,7 +505,7 @@ function zd_config_hat_inhalt($c)
  * gespeicherten hervorgegangen. Geprueft wird deshalb NUR das Aktionstoken:
  * ein Feld, das der Bediener leeren darf (broker_pw), wuerde hier bei jedem
  * Speichern eine Warnung erzeugen, und ein Fehlalarm bei jedem Lauf ist eine
- * abgeschaltete Pruefung (CLAUDE.md, Abschnitt 6).
+ * abgeschaltete Pruefung (Hausregeln, Abschnitt 6).
  *
  * Bauart: sp_zweitschrift_fehlt() aus Sprachsteuerung 0.11.7.
  */
@@ -1837,7 +1837,7 @@ function zd_dienst_soll()
  * preupgrade.sh legt sie als Erstes an, bin/dienst.sh startet nicht, solange
  * sie juenger als 3600 s ist, postinstall.sh raeumt sie weg. Diese Funktion
  * ist die Auskunft dafuer - der Reiter Test zeigt sie an, damit die Regel ein
- * Werkzeug hat, das sie findet (CLAUDE.md, Abschnitt 6).
+ * Werkzeug hat, das sie findet (Hausregeln, Abschnitt 6).
  *
  * Sie urteilt genauso wie marke_gilt() in bin/dienst.sh: ohne Zeitpunkt,
  * aelter als 3600 s oder mehr als 300 s aus der Zukunft gilt die Marke

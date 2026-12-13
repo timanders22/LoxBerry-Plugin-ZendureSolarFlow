@@ -151,7 +151,7 @@ ordner_anlegen() {
     mkdir -p "$PDATA" "$PLOG" "$PBESTAND" 2>/dev/null
 }
 
-# Ein Schutz faellt geschlossen aus (CLAUDE.md 4): wer aus einem Pruefarchiv
+# Ein Schutz faellt geschlossen aus (Hausregeln 4): wer aus einem Pruefarchiv
 # oder einem ausgepackten Archiv startet, schriebe in die laufende Anlage -
 # unter einem Ordnernamen, den niemand gewollt hat.
 nicht_installiert() {
@@ -210,7 +210,7 @@ laeuft() {
 #     nicht (Pruefung-VolkswagenID-0.9.23, dort 300 s). Hier Faelle M1/M2.
 #   - OHNE LESBARE UHR FAELLT DIE PRUEFUNG GESCHLOSSEN AUS: liefert "date"
 #     nichts, gilt die Marke. Ein Schutz, der bei fehlender Messung durchlaesst,
-#     ist keiner (CLAUDE.md, Abschnitt 4).
+#     ist keiner (Hausregeln, Abschnitt 4).
 #   - ZD_START_TROTZ_MARKE=1 ist die Ausnahme fuer das Hakenskript selbst.
 marke_gilt() {
     [ -f "$MARKE" ] || return 1

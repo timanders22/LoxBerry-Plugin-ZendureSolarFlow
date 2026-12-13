@@ -1216,9 +1216,9 @@ if ($zd_rahmen) {
 <b><?= zd_e($zd_w['name']) ?></b> (<?= zd_e(zd_t('ALLG.GERAET')) ?> <?= zd_e($zd_nr) ?>,
 <span class="sm-mono"><?= zd_e($zd_w['art']) ?></span>)
 &middot; <?= zd_e(zd_t('ALLG.SOC')) ?> <b><?= $zd_w['soc'] === null ? '&ndash;' : zd_e($zd_w['soc']) . ' %' ?></b>
-&middot; <?= zd_e(zd_t('ALLG.PV')) ?> <?= $zd_w['pv'] === null ? '&ndash;' : zd_e($zd_w['pv']) . ' W' ?>
-&middot; <?= zd_e(zd_t('ALLG.BATTERIE')) ?> <?= $zd_w['batp'] === null ? '&ndash;' : zd_e($zd_w['batp']) . ' W' ?>
-&middot; <?= zd_e(zd_t('ALLG.HAUS')) ?> <?= $zd_w['haus'] === null ? '&ndash;' : zd_e($zd_w['haus']) . ' W' ?>
+&middot; <?= zd_e(zd_t('ALLG.PV')) ?> <?= $zd_w['pv'] === null ? '&ndash;' : zd_e($zd_w['pv']) . ' W' ?>&#32;
+&middot; <?= zd_e(zd_t('ALLG.BATTERIE')) ?> <?= $zd_w['batp'] === null ? '&ndash;' : zd_e($zd_w['batp']) . ' W' ?>&#32;
+&middot; <?= zd_e(zd_t('ALLG.HAUS')) ?> <?= $zd_w['haus'] === null ? '&ndash;' : zd_e($zd_w['haus']) . ' W' ?>&#32;
 &middot; <?= zd_e(zd_t('ALLG.PACKS')) ?> <?= (int) $zd_w['packs'] ?>
 <?php if (!empty($zd_cfg['energie_ein'])) {
     $zd_eh = zd_energie_summe((int) $zd_nr, 'tag');

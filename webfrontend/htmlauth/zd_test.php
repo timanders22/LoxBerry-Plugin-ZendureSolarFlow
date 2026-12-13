@@ -289,7 +289,7 @@ function zd_pruefungen()
                  : (zd_dienst_soll() ? zd_t('TEST.A_DIENST_SOLL_TOT') : zd_t('TEST.A_DIENST_GESTOPPT')));
 
     /* Die Upgrade-Marke sichtbar machen. Zu jeder Regel gehoert das Werkzeug,
-     * das sie findet (CLAUDE.md, Abschnitt 6): ohne diese Zeile waere eine
+     * das sie findet (Hausregeln, Abschnitt 6): ohne diese Zeile waere eine
      * liegengebliebene Marke nur an der Kommandozeile zu sehen - und ein
      * Dienst, der "aus unerfindlichen Gruenden" nicht startet, ist die
      * teuerste Art von Befund.
