@@ -4,7 +4,7 @@ Bindet **Zendure SolarFlow** an Loxone an — **ohne Cloud, ohne Zendure-Konto**
 Unterstützt beide lokalen Wege: die HTTP-Schnittstelle der neueren Geräte und
 lokales MQTT für die ältere Reihe.
 
-> **Version 0.9.56 — ohne Zendure-Gerät gebaut.** Aufbau, Sprachdateien,
+> **Version 0.9.57 — ohne Zendure-Gerät gebaut.** Aufbau, Sprachdateien,
 > Endpunkt und Oberfläche sind geprüft; ob die Eigenschaftsnamen der eigenen
 > Firmware passen und ob die Schreibbefehle am Gerät wirken, ist es **nicht**.
 > Deshalb 0.9.14 und nicht 1.0.0.
@@ -18,6 +18,19 @@ lokales MQTT für die ältere Reihe.
 > Die Selbstaktualisierung zeigt auf dieses Repository und ist eingeschaltet.
 > Bei gleicher Fassung wird niemandem ein Update angeboten; sobald 1.0.0
 > erscheint, greift sie von selbst.
+
+## Neu in 0.9.57
+
+- **Neuer Reiter „Schaubild“:** Er zeigt den Energiefluss zwischen Photovoltaik, Netz, Speicher und Haus, den Ladestand mit den Schutzgrenzen und den Verlauf von Ladestand und Leistung über 24 Stunden. Schutzgrenzen und Totband lassen sich dort einstellen, je Gerät Leistung und Ladestandsgrenzen vorgeben; das Schalten ist ab Werk aus. Ein Probelauf nennt vorher, was gesendet würde und was es aufhielte, und die Seite führt die letzten 20 Befehle auf.
+- **Berichtigt – Aufträge aus der Warteschlange:** Lässt sich eine Auftragsdatei nicht aus der Warteschlange nehmen (etwa wegen falscher Dateirechte), wird der Auftrag nicht mehr ausgeführt, sondern im Protokoll gemeldet. Bisher wäre er bei jedem Durchgang erneut ausgeführt worden.
+- Beim Start des Dienstes wird seine Ausgabe in `zendure_start.log` festgehalten, bei jedem Start neu. Scheitert ein Start, steht dort der Grund.
+- Fehlt die PHP-Erweiterung `sockets`, bricht die Seite nicht mehr ab, sondern die betreffende Abfrage meldet einen Fehler.
+- **Berichtigt – Entfernen eines anderen Plugins:** LoxBerry ruft beim Entfernen eines Plugins auch die Entfernungsskripte der Plugins auf, deren Name gleich beginnt. Dieses Plugin prüft jetzt, ob es selbst gemeint ist, und tut sonst nichts.
+- Das Entfernungsskript und das Dienstskript erkennen das LoxBerry-Verzeichnis nur noch an, wenn darin `config/system/general.json` liegt.
+- Ein angehängter Zeilenumbruch wird in geprüften Eingaben nicht mehr hingenommen.
+- Beschriftungen sind mit ihrem Eingabefeld verbunden: Ein Klick auf den Text setzt den Cursor in das Feld, und ein Vorleseprogramm nennt es.
+- Kommt ein Eingabewert als Liste statt als Text, antwortet das Plugin mit „400“ und einer Erklärung statt mit einer PHP-Meldung.
+- Reiter *Test*: Ist ein Eintrag der Sprachausgabe ungültig, nennt die Prüfzeile ihn samt Grund. Bisher stand dort nur, dass die Ansage aus ist.
 
 ## Neu in 0.9.56
 

@@ -567,6 +567,9 @@ function zd_pruefungen()
         $zeilen[] = zd_pruefzeile(-1, zd_t('TEST.F_TABS'), zd_t('TEST.A_TAB_KEINE_LISTE'));
     }
 
+    list($zd_bg, $zd_bs) = schaubild_pruefzeile(require __DIR__ . '/schaubild_linie.php');
+    $zeilen[] = zd_pruefzeile($zd_bg ? 1 : 0, zd_e(zd_t('SCHAUBILD.PRUEFUNG')), zd_e($zd_bs));
+
     // Ueberlebt der Verlauf ein Update? Die Frage beantwortet der ABLAGEORT,
     // nicht eine Absichtserklaerung: liegt er unter data/plugins/<ordner>,
     // raeumt ihn purge_installation bei jedem Update weg.
@@ -621,7 +624,7 @@ function zd_test_aktion($aktion)
      * besteht das Muster anschliessend. Gemessen an 0.9.9 - 'abc' und '0'
      * wurden eingereiht und liefen als geraet=0 ins Leere, waehrend die
      * Meldung "1 bis 99" verspricht. Nur '-5' und '100' wurden abgewiesen. */
-    if (!preg_match('/^[0-9]{1,2}$/', $roh) || (int) $roh < 1) {
+    if (!preg_match('/^[0-9]{1,2}\z/', $roh) || (int) $roh < 1) {
         return array(0, zd_t('TEST.M_GERAET_UNGUELTIG'));
     }
     // Als Ganzzahl weitergeben: "01" besteht die Pruefung, der Dienst
@@ -640,7 +643,7 @@ function zd_test_aktion($aktion)
         case 'laden':
         case 'entladen':
             $watt = isset($_POST['test_watt']) ? (string) $_POST['test_watt'] : '';
-            if (!preg_match('/^[0-9]{1,5}$/', $watt)) {
+            if (!preg_match('/^[0-9]{1,5}\z/', $watt)) {
                 return array(0, zd_t('TEST.M_WATT_UNGUELTIG'));
             }
             return zd_test_befehl(array('aktion' => $aktion, 'geraet' => $nr,
@@ -661,11 +664,11 @@ function zd_test_aktion($aktion)
 function zd_satztest_ausloesen()
 {
     $roh = isset($_POST['satz_geraet']) ? trim((string) $_POST['satz_geraet']) : '1';
-    if (!preg_match('/^[0-9]{1,2}$/', $roh) || (int) $roh < 1) {
+    if (!preg_match('/^[0-9]{1,2}\z/', $roh) || (int) $roh < 1) {
         return array(0, zd_t('TEST.M_GERAET_UNGUELTIG'));
     }
     $watt = isset($_POST['satz_watt']) ? (string) $_POST['satz_watt'] : '';
-    if (!preg_match('/^[0-9]{1,5}$/', $watt)) {
+    if (!preg_match('/^[0-9]{1,5}\z/', $watt)) {
         return array(0, zd_t('TEST.M_WATT_UNGUELTIG'));
     }
     return zd_befehl_absetzen(array('aktion' => 'satztest', 'geraet' => (int) $roh,
@@ -782,7 +785,7 @@ function zd_soc_svg($punkte, $tag = '')
     $w = 720; $h = 120; $x0 = 34; $y0 = 8; $pw = $w - $x0 - 8; $ph = $h - $y0 - 20;
     // Der Tagesanfang richtet sich nach dem GEZEIGTEN Tag, nicht nach heute -
     // sonst laegen alle Punkte eines vergangenen Tages ausserhalb des Bildes.
-    $tag0 = ($tag !== '' && preg_match('/^\d{8}$/', $tag))
+    $tag0 = ($tag !== '' && preg_match('/^\d{8}\z/', $tag))
           ? (int) strtotime(substr($tag, 0, 4) . '-' . substr($tag, 4, 2) . '-' . substr($tag, 6, 2))
           : strtotime('today 00:00');
     // Massstab der zweiten Kurve: der groesste vorkommende Betrag, mindestens

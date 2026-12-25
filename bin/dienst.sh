@@ -90,7 +90,7 @@ zd_wurzel_suchen() {
     return 1
 }
 if [ -n "${LBHOMEDIR:-}" ] && [ -d "$LBHOMEDIR/config/plugins" ] \
-   && [ -d "$LBHOMEDIR/data/plugins" ]; then
+   && [ -d "$LBHOMEDIR/data/plugins" ] && [ -f "$LBHOMEDIR/config/system/general.json" ]; then
     LBHOMEDIR=$(cd "$LBHOMEDIR" && pwd -P)
 else
     LBHOMEDIR=$(zd_wurzel_suchen) || LBHOMEDIR=""
@@ -130,6 +130,8 @@ PID="$PDATA/dienst.pid"
 PBESTAND="$LBHOMEDIR/data/plugins/$PNAME.bestand"
 SOLL="$PBESTAND/soll_laufen"
 LOGDATEI="$PLOG/zendure.log"
+# In LOGDATEI schreibt nur das Programm selbst; seine Ausgabe geht in STARTLOG, bei jedem Start geleert.
+STARTLOG="$PLOG/zendure_start.log"
 # Aus dem GELESENEN bin-Ordner, nicht aus dem Ablageort: installiert ist das
 # derselbe Ordner. Aus einem ausgepackten Archiv mit gesetzter Umgebung sieht
 # "status" so den Dienst der Anlage (Fall H4) - gestartet wird von dort
@@ -259,12 +261,11 @@ starten() {
         return 1
     fi
     touch "$SOLL"
-    # Ausgabe geht in die Logdatei. Das PHP-Skript protokolliert deshalb NICHT
-    # zusaetzlich nach stdout - sonst stuende jede Zeile doppelt darin.
     # 9>&- schliesst den Sperr-Dateizeiger fuer den Dienst. Ohne das haelt er
     # die Sperre, solange er laeuft, und jedes spaetere stop/restart wartet
     # vergeblich - siehe den Block am Ende dieser Datei.
-    nohup php "$SKRIPT" >> "$LOGDATEI" 2>&1 9>&- &
+    : > "$STARTLOG"
+    nohup php "$SKRIPT" >> "$STARTLOG" 2>&1 9>&- &
     NEUPID=$!
     echo "$NEUPID" > "$PID"
 
@@ -304,7 +305,7 @@ starten() {
     # Minutentakt in denselben Fehlschlag - ausloesbar allein dadurch, dass
     # jemand "Dienst starten" drueckt, bevor ein Geraet eingetragen ist.
     rm -f "$SOLL"
-    echo "FEHLER: Start fehlgeschlagen - siehe $LOGDATEI"
+    echo "FEHLER: Start fehlgeschlagen - siehe $STARTLOG und $LOGDATEI"
     return 1
 }
 

@@ -46,6 +46,12 @@ case "$3" in
         fi ;;
 esac
 
+# plugininstall.pl ruft beim Entfernen jedes data/system/uninstall/<name>* auf; $2 ist der Name des entfernten Plugins.
+if [ -n "$2" ] && [ "$2" != "zendure" ]; then
+    echo "<INFO> Deinstallation von '$2' - dieses Skript gehoert zu 'zendure' und tut nichts."
+    exit 0
+fi
+
 PDIR=$3
 [ -n "$PDIR" ] || PDIR="zendure"
 # Wurzel, in dieser Reihenfolge (Regeln/06: ohne brauchbare Wurzel warnen
@@ -79,9 +85,9 @@ zd_wurzel_suchen() {
     return 1
 }
 BASE="${5:-}"
-if [ -z "$BASE" ] || [ ! -d "$BASE" ]; then
+if [ -z "$BASE" ] || [ ! -f "$BASE/config/system/general.json" ]; then
     if [ -n "${LBHOMEDIR:-}" ] && [ -d "$LBHOMEDIR/config/plugins" ] \
-       && [ -d "$LBHOMEDIR/data/plugins" ]; then
+       && [ -d "$LBHOMEDIR/data/plugins" ] && [ -f "$LBHOMEDIR/config/system/general.json" ]; then
         BASE="$LBHOMEDIR"
     else
         BASE=$(zd_wurzel_suchen) || BASE=""

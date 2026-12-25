@@ -74,8 +74,11 @@
  * wird bewusst keine 0 gesendet - eine 0 waere eine stille Falschaussage.
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen();
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 require_once __DIR__ . '/zd_lib.php';
+schaubild_band_http('aktion', array('watt', 'prozent', 'geraet', 'dry'), array('status', 'packs', 'liste', 'roh', 'rohgeraet', 'summe', 'energie'));
 header('Content-Type: text/plain; charset=utf-8');
 
 /* zd_config(false): der unangemeldete Endpunkt legt nichts an und stellt
@@ -133,7 +136,7 @@ if (!zd_token_gueltig($zd_soll)) {
     echo "Das gespeicherte Aktionstoken hat nicht die Form, die das Plugin erzeugt. Reiter Einbindung in Loxone, Neues Token erzeugen.\n";
     exit;
 }
-if (!hash_equals($zd_soll, $zd_ist)) {
+if (!schaubild_band_frei(hash_equals($zd_soll, $zd_ist))) {
     zd_ep_abweisung('TOKEN');
     http_response_code(403);
     echo $zd_selftest ? "SELFTEST;OK=0;ERR=TOKEN\n" : "FEHLER;OK=0;GRUND=TOKEN\n";

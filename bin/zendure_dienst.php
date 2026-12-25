@@ -1236,8 +1236,8 @@ function zd_suche_mqtt($sekunden = 12)
         }
         // Nur Themen, die aussehen wie ein Geraet: Produktschluessel und
         // Kennung sind Kennungen, keine Woerter mit Sonderzeichen.
-        if (!preg_match('/^[A-Za-z0-9_\-]{4,64}$/', $t[0])
-            || !preg_match('/^[A-Za-z0-9_\-]{4,64}$/', $t[1])) {
+        if (!preg_match('/^[A-Za-z0-9_\-]{4,64}\z/', $t[0])
+            || !preg_match('/^[A-Za-z0-9_\-]{4,64}\z/', $t[1])) {
             continue;
         }
         $k = $t[0] . '/' . $t[1];
@@ -1772,7 +1772,7 @@ function zd_alte_befehle_verwerfen()
             continue;   // Gruppe 43: Dateien der Befehlsbruecke (zustand.json, waechter.json) sind keine Auftraege
         }
         $b = zd_json_lesen($datei);
-        $ts = (is_array($b) && isset($b['ts']) && preg_match('/^[0-9]{1,12}$/', (string) $b['ts']))
+        $ts = (is_array($b) && isset($b['ts']) && preg_match('/^[0-9]{1,12}\z/', (string) $b['ts']))
             ? (int) $b['ts'] : (int) @filemtime($datei);
         $alter = $ts > 0 ? $jetzt - $ts : null;
         if ($alter !== null && $alter <= 60 && $alter >= -5) {
@@ -1801,7 +1801,12 @@ function zd_warteschlange(array $geraete, array $cfg)
         }
         $kennung = basename($datei, '.json');
         $b = zd_json_lesen($datei);
-        @unlink($datei);
+        $geaendert = (int) @filemtime($datei);
+        if (!@unlink($datei)) {
+            zd_log_gebremst('befehl_entnehmen', 'Der Auftrag ' . $kennung . ' liess sich nicht aus der Warteschlange'
+                . ' entfernen und wird nicht ausgefuehrt. Rechte auf ' . $ordner . ' pruefen.', 300);
+            continue;
+        }
         if (!$b) {
             zd_antwort_schreiben($kennung, 0, zd_t('DIENST.M_DATEI_LEER'));
             continue;
@@ -1814,7 +1819,7 @@ function zd_warteschlange(array $geraete, array $cfg)
          * sehen koennen. */
         $verfall = max(0, min(86400, (int) (isset($cfg['befehl_verfall_s'])
                                             ? $cfg['befehl_verfall_s'] : 300)));
-        $eingereiht = isset($b['ts']) ? (int) $b['ts'] : (int) @filemtime($datei);
+        $eingereiht = isset($b['ts']) ? (int) $b['ts'] : $geaendert;
         $liegt = $eingereiht > 0 ? time() - $eingereiht : 0;
         if ($verfall > 0 && $liegt > $verfall
             && zd_ist_stellbefehl(isset($b['aktion']) ? $b['aktion'] : '')) {

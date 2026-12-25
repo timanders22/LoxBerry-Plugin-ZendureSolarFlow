@@ -2,7 +2,7 @@
 /**
  * Zendure SolarFlow - Bedienoberflaeche
  *
- * Reiter: Einstellungen | MQTT | Einbindung in Loxone | Test | Logdateien
+ * Reiter: Einstellungen | Schaubild | MQTT | Einbindung in Loxone | Test | Logdateien
  *
  * Diese Datei ist NUR Oberflaeche. Der Abruf laeuft im Dienst
  * (bin/zendure_dienst.php), der Miniserver spricht mit
@@ -13,6 +13,11 @@
  * Kompatibel mit PHP 7.4 und PHP 8.x (LoxBerry 3.x/4.x).
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('g_art' => 1, 'g_deviceid' => 1, 'g_ip' => 1, 'g_kapazitaet' => 1, 'g_max_entladen' => 1,
+    'g_max_laden' => 1, 'g_modell' => 1, 'g_name' => 1, 'g_prodkey' => 1, 'g_quittungsfeld' => 1, 'g_satz' => 1, 'g_sn' => 1,
+    'tts_ziel_art' => 1, 'tts_ziel_ein' => 1, 'tts_ziel_laut' => 1, 'tts_ziel_loeschen' => 1, 'tts_ziel_sprache' => 1,
+    'tts_ziel_wo' => 1));
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 
 /* Bibliothek einbinden. Sie liegt unter webfrontend/html/, weil Endpunkt und
@@ -57,10 +62,11 @@ if ($zd_p['home'] !== '' && is_file($zd_p['home'] . '/libs/phplib/loxberry_syste
  * Ausdruck, als Leiste im Rumpf und als id an den Bereichen. Wer einen Reiter
  * ergaenzt und eine der drei Stellen vergisst, bekommt keinen Fehler, sondern
  * einen Reiter, der sich anklicken laesst und nach jedem Absenden auf
- * Einstellungen zurueckspringt. Jetzt entstehen Leiste und Pruefung aus
- * diesem Feld - vergessen kann man nichts mehr. */
+ * Einstellungen zurueckspringt. Die Pruefung entsteht aus diesem Feld, die
+ * Leiste im Rumpf ist ausgeschrieben; der Reiter Test vergleicht beide. */
 $zd_reiter = array(
     'settings' => 'REITER.EINSTELLUNGEN',
+    'schaubild' => 'SCHAUBILD.REITER',
     'mqtt'     => null,                    // Eigenname, wird nicht uebersetzt
     'loxone'   => 'REITER.LOXONE',
     'test'     => 'REITER.TEST',
@@ -132,6 +138,15 @@ if ($zd_post) {
     }
 }
 
+$zd_bild = require __DIR__ . '/schaubild_linie.php';
+$zd_bild_felder = '<input data-role="none" type="hidden" name="fmt" value="' . zd_e($zd_fmt) . '"><input data-role="none" type="hidden" name="activetab" value="tab-schaubild">';
+if (!$zd_post_roh) { schaubild_abruf($zd_bild, $zd_bild_felder); }
+if ($zd_post && isset($_POST['action']) && $_POST['action'] === 'schaubild') {
+    list($zd_bild_ok, $zd_bild_satz) = schaubild_absenden($zd_bild, $_POST);
+    if ($zd_bild_ok) { $zd_meldungen[] = zd_e($zd_bild_satz); } else { $zd_fehler[] = zd_e($zd_bild_satz); }
+    $zd_tab = 'tab-schaubild';
+}
+
 /* Die Einmalmeldung der vorigen Anfrage - NUR beim GET (U1). Beim POST ist
  * $zd_fehler der Sammler der Eingabepruefung. */
 if (!$zd_post_roh) {
@@ -154,7 +169,7 @@ if (!$zd_post_roh) {
 if ($zd_post && isset($_POST['vorlage'])) {
     $zd_art = (string) $_POST['vorlage'];
     $zd_vnr = isset($_POST['vorlage_geraet'])
-              && preg_match('/^[0-9]{1,2}$/', (string) $_POST['vorlage_geraet'])
+              && preg_match('/^[0-9]{1,2}\z/', (string) $_POST['vorlage_geraet'])
               ? max(1, (int) $_POST['vorlage_geraet']) : 1;
     $zd_vzr = isset($_POST['vorlage_zeitraum'])
               && in_array((string) $_POST['vorlage_zeitraum'], array('tag', 'monat', 'jahr'), true)
@@ -206,10 +221,10 @@ if ($zd_post && isset($_POST['vorlage'])) {
  * sie herauszubekommen.
  */
 if ($zd_post && isset($_POST['verlauf_csv'])) {
-    $zd_vnr = preg_match('/^[0-9]{1,2}$/', (string) $_POST['verlauf_csv'])
+    $zd_vnr = preg_match('/^[0-9]{1,2}\z/', (string) $_POST['verlauf_csv'])
               ? max(1, (int) $_POST['verlauf_csv']) : 1;
     $zd_vtag = isset($_POST['verlauf_tag'])
-               && preg_match('/^[0-9]{8}$/', (string) $_POST['verlauf_tag'])
+               && preg_match('/^[0-9]{8}\z/', (string) $_POST['verlauf_tag'])
                ? (string) $_POST['verlauf_tag'] : date('Ymd');
     while (ob_get_level() > 0) { @ob_end_clean(); }
     header('Content-Type: text/csv; charset=utf-8');
@@ -372,12 +387,12 @@ if ($zd_post && isset($_POST['uebernehmen'])) {
     $zd_upk = isset($_POST['u_prodkey']) ? trim((string) $_POST['u_prodkey']) : '';
     $zd_udi = isset($_POST['u_deviceid']) ? trim((string) $_POST['u_deviceid']) : '';
     $zd_neu = null;
-    if ($zd_uip !== '' && preg_match('/^\d{1,3}(\.\d{1,3}){3}$/', $zd_uip)) {
+    if ($zd_uip !== '' && preg_match('/^\d{1,3}(\.\d{1,3}){3}\z/', $zd_uip)) {
         $zd_neu = array('name' => 'Speicher ' . (count($zd_uliste) + 1), 'art' => 'http',
                         'ip' => $zd_uip, 'prodkey' => '', 'deviceid' => '',
                         'sn' => '', 'modell' => '', 'satz' => '');
-    } elseif (preg_match('/^[A-Za-z0-9_\-]{1,64}$/', $zd_upk)
-              && preg_match('/^[A-Za-z0-9_\-]{1,64}$/', $zd_udi)) {
+    } elseif (preg_match('/^[A-Za-z0-9_\-]{1,64}\z/', $zd_upk)
+              && preg_match('/^[A-Za-z0-9_\-]{1,64}\z/', $zd_udi)) {
         $zd_neu = array('name' => 'Speicher ' . (count($zd_uliste) + 1), 'art' => 'mqtt',
                         'ip' => '', 'prodkey' => $zd_upk, 'deviceid' => $zd_udi,
                         'sn' => '', 'modell' => '', 'satz' => '');
@@ -493,8 +508,8 @@ if ($zd_post && isset($_POST['speichern'])) {
                 continue;
             }
             // IPv4 oder Hostname zulassen - beides ist gebraeuchlich.
-            if (!preg_match('/^\d{1,3}(\.\d{1,3}){3}$/', $ip)
-                && !preg_match('/^[A-Za-z0-9][A-Za-z0-9\.\-]{1,80}$/', $ip)) {
+            if (!preg_match('/^\d{1,3}(\.\d{1,3}){3}\z/', $ip)
+                && !preg_match('/^[A-Za-z0-9][A-Za-z0-9\.\-]{1,80}\z/', $ip)) {
                 $zd_zeile_ab($i, sprintf(zd_t('EINST.FEHLER_IP'), $i + 1), array('g_ip'));
                 continue;
             }
@@ -503,8 +518,8 @@ if ($zd_post && isset($_POST['speichern'])) {
                 $zd_zeile_ab($i, sprintf(zd_t('EINST.FEHLER_MQTT_IDS'), $i + 1), array('g_prodkey', 'g_deviceid'));
                 continue;
             }
-            if (!preg_match('/^[A-Za-z0-9_\-]{1,64}$/', $prodkey)
-                || !preg_match('/^[A-Za-z0-9_\-]{1,64}$/', $deviceid)) {
+            if (!preg_match('/^[A-Za-z0-9_\-]{1,64}\z/', $prodkey)
+                || !preg_match('/^[A-Za-z0-9_\-]{1,64}\z/', $deviceid)) {
                 $zd_zeile_ab($i, sprintf(zd_t('EINST.FEHLER_MQTT_MUSTER'), $i + 1), array('g_prodkey', 'g_deviceid'));
                 continue;
             }
@@ -539,7 +554,7 @@ if ($zd_post && isset($_POST['speichern'])) {
         if ($zd_kap !== '') {
             // Eingabe in Kilowattstunden, Ablage in Wattstunden: gerechnet
             // wird mit Wattstunden, eingetragen wird, was auf dem Geraet steht.
-            if (!preg_match('/^[0-9]{1,3}([.,][0-9]{1,3})?$/', $zd_kap)) {
+            if (!preg_match('/^[0-9]{1,3}([.,][0-9]{1,3})?\z/', $zd_kap)) {
                 $zd_zeile_ab($i, sprintf(zd_t('EINST.FEHLER_KAPAZITAET'), $i + 1), array('g_kapazitaet'));
                 continue;
             }
@@ -547,7 +562,7 @@ if ($zd_post && isset($_POST['speichern'])) {
         }
         // Ein Eigenschaftsname, kein Freitext - abweisen, nicht zurechtbiegen.
         if ($zd_zeile['quittungsfeld'] !== ''
-            && !preg_match('/^[A-Za-z][A-Za-z0-9_]{0,63}$/', $zd_zeile['quittungsfeld'])) {
+            && !preg_match('/^[A-Za-z][A-Za-z0-9_]{0,63}\z/', $zd_zeile['quittungsfeld'])) {
             $zd_zeile_ab($i, sprintf(zd_t('EINST.FEHLER_QUITTUNGSFELD'), $i + 1), array('g_quittungsfeld'));
             continue;
         }
@@ -556,7 +571,7 @@ if ($zd_post && isset($_POST['speichern'])) {
             if ($w === '') {
                 continue;   // leer = Werksgrenze des Modells nehmen
             }
-            if (!preg_match('/^[0-9]{1,4}$/', $w)) {
+            if (!preg_match('/^[0-9]{1,4}\z/', $w)) {
                 // Beanstandet; gespeichert wird dann nichts (Entscheidung 16).
                 $zd_fehler[] = sprintf(zd_t('EINST.FEHLER_GRENZE'), $i + 1);
                 $zd_bean[] = 'g_' . $feld . '#' . $i;
@@ -582,7 +597,7 @@ if ($zd_post && isset($_POST['speichern'])) {
      * steht bewusst NICHT darin: das Feld wohnt im Reiter MQTT. */
     foreach (zd_grenzen() as $zd_feld => $zd_grenzen) {
         $zd_wert = isset($_POST[$zd_feld]) ? trim((string) $_POST[$zd_feld]) : '';
-        if (!preg_match('/^[0-9]+$/', $zd_wert)) {
+        if (!preg_match('/^[0-9]+\z/', $zd_wert)) {
             $zd_fehler[] = sprintf(zd_t('EINST.FEHLER_ZAHL'), zd_t('EINST.L_' . strtoupper($zd_feld)));
             $zd_bean[] = $zd_feld;
             continue;
@@ -629,7 +644,7 @@ if ($zd_post && isset($_POST['speichern'])) {
      * sie stehen in der EINGESTELLTEN Einheit, und die kann roh sein. */
     foreach (array('schutz_temp_min', 'schutz_temp_max') as $zd_tf) {
         $zd_tw = isset($_POST[$zd_tf]) ? trim((string) $_POST[$zd_tf]) : '';
-        if (!preg_match('/^-?[0-9]{1,6}([.,][0-9]{1,2})?$/', $zd_tw)) {
+        if (!preg_match('/^-?[0-9]{1,6}([.,][0-9]{1,2})?\z/', $zd_tw)) {
             $zd_fehler[] = sprintf(zd_t('EINST.FEHLER_ZAHL'), zd_t('EINST.L_' . strtoupper($zd_tf)));
             $zd_bean[] = $zd_tf;
             continue;
@@ -682,7 +697,7 @@ if ($zd_post && isset($_POST['speichern'])) {
             if ($zd_w === '' || $zd_w === $zd_vorgabe) {
                 continue;
             }
-            if (!preg_match('/^[A-Za-z][A-Za-z0-9_]{0,63}$/', $zd_w)) {
+            if (!preg_match('/^[A-Za-z][A-Za-z0-9_]{0,63}\z/', $zd_w)) {
                 $zd_fehler[] = sprintf(zd_t('EINST.FEHLER_ZUORDNUNG'), zd_e($zd_feld));
                 $zd_bean[] = $zd_praefix . $zd_feld;
                 continue;
@@ -751,7 +766,7 @@ if ($zd_post && isset($_POST['save_mqtt'])) {
         $zd_mcfg['mqtt_topic'] = $zd_mtopic;
     }
     $zd_bp = isset($_POST['broker_port']) ? trim((string) $_POST['broker_port']) : '';
-    if (preg_match('/^[0-9]+$/', $zd_bp) && (int) $zd_bp >= 1 && (int) $zd_bp <= 65535) {
+    if (preg_match('/^[0-9]+\z/', $zd_bp) && (int) $zd_bp >= 1 && (int) $zd_bp <= 65535) {
         $zd_mcfg['broker_port'] = (int) $zd_bp;
     } else {
         $zd_fehler[] = sprintf(zd_t('EINST.FEHLER_BEREICH'),
@@ -765,7 +780,7 @@ if ($zd_post && isset($_POST['save_mqtt'])) {
     if ($zd_bh === null || preg_match('/[\x00-\x1F\x7F"\']/', $zd_bh)) {
         $zd_fehler[] = sprintf(zd_t('EINST.FEHLER_ZEICHEN'), zd_e(zd_t('EINST.L_BROKER_HOST')));
         $zd_bean[] = 'broker_host';
-    } elseif ($zd_bh !== '' && !preg_match('/^[A-Za-z0-9][A-Za-z0-9\.\-]{0,80}$/', $zd_bh)) {
+    } elseif ($zd_bh !== '' && !preg_match('/^[A-Za-z0-9][A-Za-z0-9\.\-]{0,80}\z/', $zd_bh)) {
         $zd_fehler[] = zd_t('EINST.FEHLER_BROKER');
         $zd_bean[] = 'broker_host';
     } else {
@@ -773,7 +788,7 @@ if ($zd_post && isset($_POST['save_mqtt'])) {
     }
     $zd_ma = isset($_POST['mqtt_auffrischung']) ? trim((string) $_POST['mqtt_auffrischung']) : '';
     // Hoechstens 3600 s (M8); bis 0.9.27 bis 86400.
-    if (preg_match('/^[0-9]+$/', $zd_ma) && (int) $zd_ma <= 3600) {
+    if (preg_match('/^[0-9]+\z/', $zd_ma) && (int) $zd_ma <= 3600) {
         $zd_mcfg['mqtt_auffrischung'] = (int) $zd_ma;
     } else {
         $zd_fehler[] = sprintf(zd_t('EINST.FEHLER_BEREICH'),
@@ -1023,6 +1038,7 @@ $zd_token = zd_token();
  * Token entsteht erst hier) trugen alle Formulare ein altes bzw. leeres
  * Merkmal, und der erste Klick wurde abgewiesen. */
 $zd_fmt = zd_formtoken();
+$zd_bild_felder = '<input data-role="none" type="hidden" name="fmt" value="' . zd_e($zd_fmt) . '"><input data-role="none" type="hidden" name="activetab" value="tab-schaubild">';
 $zd_geraete = zd_geraete();
 $zd_werte = zd_werte();
 $zd_zustand = zd_zustand();
@@ -1115,7 +1131,14 @@ if ($zd_rahmen) {
 .sm-pre { background: #f4f4f4; border: 1px solid #ccc; padding: 10px; font-size: 0.85em;
     overflow: auto; margin: 8px 0; white-space: pre-wrap; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
-.sm-knopfreihe form { margin: 0; display: flex; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn {
     flex: 0 0 auto; min-width: 250px; text-align: center; display: inline-flex;
     align-items: center; justify-content: center; line-height: 1.25;
@@ -1243,7 +1266,7 @@ if ($zd_rahmen) {
  * da und war unerreichbar. Die Auswahl steht in der Adresse, damit ein
  * Reiterwechsel sie nicht verliert. */
 $zd_vtage = zd_verlauf_tage((int) $zd_nr);
-$zd_vtag = (isset($_GET['tag']) && preg_match('/^[0-9]{8}$/', (string) $_GET['tag'])
+$zd_vtag = (isset($_GET['tag']) && preg_match('/^[0-9]{8}\z/', (string) $_GET['tag'])
             && in_array((string) $_GET['tag'], $zd_vtage, true))
            ? (string) $_GET['tag'] : (isset($zd_vtage[0]) ? $zd_vtage[0] : date('Ymd'));
 ?>
@@ -1277,10 +1300,12 @@ $zd_vtag = (isset($_GET['tag']) && preg_match('/^[0-9]{8}$/', (string) $_GET['ta
      steht, war die Seite ohne JavaScript vollstaendig leer. Der Kommentar an
      dieser Stelle behauptete das Gegenteil. -->
 <div class="sm-tabs">
-<?php foreach ($zd_reiter as $zd_k => $zd_schl): $zd_id = 'tab-' . $zd_k; ?>
-	<a class="sm-tab<?= $zd_tab === $zd_id ? ' sm-active' : '' ?>" data-ziel="<?= zd_e($zd_id) ?>"
-	   href="index.php?form=<?= zd_e($zd_k) ?>"><?= $zd_schl === null ? 'MQTT' : zd_e(zd_t($zd_schl)) ?></a>
-<?php endforeach; ?>
+	<a class="sm-tab<?= $zd_tab === 'tab-settings' ? ' sm-active' : '' ?>" data-ziel="tab-settings" href="index.php?form=settings"><?= zd_e(zd_t('REITER.EINSTELLUNGEN')) ?></a>
+	<a class="sm-tab<?= $zd_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" data-ziel="tab-schaubild" href="index.php?form=schaubild"><?= zd_e(zd_t('SCHAUBILD.REITER')) ?></a>
+	<a class="sm-tab<?= $zd_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" data-ziel="tab-mqtt" href="index.php?form=mqtt">MQTT</a>
+	<a class="sm-tab<?= $zd_tab === 'tab-loxone' ? ' sm-active' : '' ?>" data-ziel="tab-loxone" href="index.php?form=loxone"><?= zd_e(zd_t('REITER.LOXONE')) ?></a>
+	<a class="sm-tab<?= $zd_tab === 'tab-test' ? ' sm-active' : '' ?>" data-ziel="tab-test" href="index.php?form=test"><?= zd_e(zd_t('REITER.TEST')) ?></a>
+	<a class="sm-tab<?= $zd_tab === 'tab-log' ? ' sm-active' : '' ?>" data-ziel="tab-log" href="index.php?form=log"><?= zd_e(zd_t('REITER.LOG')) ?></a>
 </div>
 
 <!-- ================= Reiter: Einstellungen ================= -->
@@ -1642,6 +1667,12 @@ $zd_x3 = zd_rueckspiel_befund($zd_cfg);
 if ($zd_x3) { ?>
 <div class="sm-warnung"><?= sprintf(zd_t('EINST.SICH_X3_WARNUNG'), '<span class="sm-mono">' . zd_e(implode(', ', $zd_x3)) . '</span>') ?></div>
 <?php } ?>
+</div>
+
+<!-- ================= Reiter: Schaubild ================= -->
+<div class="sm-seite<?= $zd_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" id="tab-schaubild">
+<h2><?= zd_e(zd_t('SCHAUBILD.REITER')) ?></h2>
+<?= schaubild_reiter_html($zd_bild, $zd_bild_felder) ?>
 </div>
 
 <!-- ================= Reiter: MQTT ================= -->
@@ -2636,6 +2667,7 @@ if (class_exists('LBWeb', false) && method_exists('LBWeb', 'loglist_html')) {
 	zeige(<?= json_encode($zd_tab) ?>);
 })();
 </script>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 if ($zd_rahmen) {
     LBWeb::lbfooter();

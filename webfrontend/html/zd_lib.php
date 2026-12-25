@@ -44,6 +44,7 @@ require_once __DIR__ . '/haus_anbieter.php';
 /* 0.9.48: das gemeinsame Sicherungsmodul ("Einstellungen sichern" und "Einstellungen zurueckspielen"),
  * byte-gleiche Abschrift der Stammfassung Werkzeuge/gemeinsam/sicherung.php; liegt neben dieser Datei. */
 require_once __DIR__ . '/sicherung.php';
+require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.9.53, Regeln/07)
 
 
@@ -252,6 +253,7 @@ function zd_befehlssaetze()
 function zd_vorgaben()
 {
     return zd_ansage_vorgaben() + array(
+        'schaubild'      => schaubild_vorgaben(),
         'geraete'        => array(),
         'intervall'      => 15,     // Sekunden; lokal, also guenstig
         'mqtt_ein'       => 0,
@@ -1793,7 +1795,7 @@ function zd_ist_dienst($pid)
     if (count($args) !== 2) {
         return false;
     }
-    if (!preg_match('/^php[0-9.]*$/', basename($args[0]))) {
+    if (!preg_match('/^php[0-9.]*\z/', basename($args[0]))) {
         return false;
     }
     $ziel = $args[1];
@@ -1861,7 +1863,7 @@ function zd_marke()
         return array('da' => 0, 'alter' => -1, 'gilt' => 0, 'pfad' => $f);
     }
     $roh = trim((string) @file_get_contents($f));
-    if ($roh === '' || !preg_match('/^[0-9]+$/', $roh)) {
+    if ($roh === '' || !preg_match('/^[0-9]+\z/', $roh)) {
         return array('da' => 1, 'alter' => -1, 'gilt' => 0, 'pfad' => $f);
     }
     $alter = time() - (int) $roh;
@@ -2863,7 +2865,8 @@ function zd_sicherung_spaet()
     return array_merge(zd_wache_schluessel(),                             // seit 0.9.32
                        zd_neue_schluessel_0938(),                         // seit 0.9.38
                        array('tts', 'ansage_regeln', 'ansage_haken'),     // seit 0.9.40
-                       array('grenzen_smartmode_ein'));                   // seit 0.9.47
+                       array('grenzen_smartmode_ein'),                    // seit 0.9.47
+                       array('schaubild'));
 }
 
 /** Die Beschreibung dieser Linie fuer das gemeinsame Sicherungsmodul. */
@@ -2881,7 +2884,7 @@ function zd_sicherung_beschreibung()
                           * eines, wird sie abgewiesen. Gemessen am Block der DATEI ($roh), denn Regel 3 des Moduls
                           * setzt ein leeres Feld vorher auf den geltenden Wert. */
                          if (ansage_sicherung_mangel($roh) || zd_ansage_wert('tts', ansage_sicherung_bereinigen($w)) !== true) {
-                             return sprintf(zd_t('EINST.SICH_WERT'), 'tts', zd_t('ANSAGEPLUGIN.M_FEHL'));
+                             return zd_e(zd_ansage_warum('tts', $w));
                          }
                          return '';
                      },
@@ -2892,6 +2895,7 @@ function zd_sicherung_beschreibung()
         'ansage_regeln' => sicherung_block(array_keys(ansage_regeln_vorgaben())),
         'ansage_haken' => sicherung_block(array('befund')),
         'meldung'      => meld_sicherung_knoten(zd_ansage_anlaesse(), zd_meld_k()),     // 0.9.53
+        'schaubild'    => schaubild_sicherung_knoten(array('t' => 'zd_t')),
         // Die Felder einer Geraetezeile wie zd_geraet_zeile_pruefen(); ein unbekanntes Feld verwirft das Modul.
         'geraete' => sicherung_liste(array('name', 'art', 'ip', 'prodkey', 'deviceid', 'sn', 'modell', 'satz',
                                            'quittungsfeld', 'kapazitaet_wh', 'max_laden', 'max_entladen')),
@@ -3039,7 +3043,8 @@ function zd_token_gueltig($t)
 function zd_sicherung_wert_pruefen($k, $v)
 {
     $zd_aw = zd_ansage_wert($k, $v);     // 0.9.40
-    if ($zd_aw !== null) { return $zd_aw ? '' : zd_t('ANSAGEPLUGIN.M_FEHL'); }
+    if ($zd_aw !== null) { return $zd_aw ? '' : zd_e(zd_ansage_warum((string) $k, $v)); }
+    if ($k === 'schaubild') { return zd_e(implode(' ', array_map(function ($x) { return schaubild_t($x, array('t' => 'zd_t')); }, schaubild_block_pruefen($v)))); }
     $g = zd_grenzen();
     $g['broker_port'] = array(1, 65535);
     /* Die Sicherung nimmt bis 86400 an, obwohl das Formular seit 0.9.28 bei
@@ -3530,6 +3535,17 @@ function zd_ansage_schluessel()
 function zd_ansage_vorgaben()
 {
     return array('tts' => ansage_werk_block(), 'ansage_regeln' => ansage_regeln_vorgaben(), 'ansage_haken' => array('befund' => 1), 'meldung' => meld_vorgaben(zd_meld_haken_vorgabe(), zd_meld_haken_vorgabe()), 'ansage_token_herkunft' => array(), 'ansage_aus_datei' => 0);
+}
+
+/** Der Satz, warum ein Schluessel der Sprachansagen nicht gilt (nie ein Wert); ohne Kennung des Moduls der allgemeine Satz. */
+function zd_ansage_warum($k, $w)
+{
+    $g = '';
+    if ($k === 'tts' && is_array($w)) { ansage_wert_pruefen(ansage_sicherung_bereinigen($w), $g, zd_ansage_modi()); }
+    if ($k === 'ansage_regeln' && is_array($w)) { ansage_regeln_wert($w, $g); }
+    if ($g === '') { return zd_t('ANSAGEPLUGIN.M_FEHL'); }
+    $t = ansage_kennung_text($g, zd_ansage_k());
+    return strpos($t, $k . '.') === 0 ? $t : $k . ': ' . $t;
 }
 
 /** Wertpruefung fuer die Sprachansagen: null = nicht meine Schluessel, sonst tauglich ja/nein. */
@@ -4293,7 +4309,7 @@ function zd_mqtt_verwaiste_raeumen(array $soll)
     if (!$z['udpport']) {
         return 0;
     }
-    $s = @socket_create(AF_INET, SOCK_DGRAM, SOL_UDP);
+    $s = function_exists('socket_create') ? @socket_create(AF_INET, SOCK_DGRAM, SOL_UDP) : false;
     if (!$s) {
         return 0;
     }
@@ -4941,7 +4957,7 @@ function zd_mqtt_senden(array $paare, $praefix)
         }
     }
     $raeumen = $zd_kand ? zd_mqtt_altlast_pruefen($praefix, $zd_kand) : array();
-    $s = @socket_create(AF_INET, SOCK_DGRAM, SOL_UDP);
+    $s = function_exists('socket_create') ? @socket_create(AF_INET, SOCK_DGRAM, SOL_UDP) : false;
     if (!$s) {
         zd_log_gebremst('mqtt_socket', 'MQTT: Socket nicht moeglich.');
         return false;
@@ -5776,8 +5792,8 @@ function zd_befehl_annehmen($aktion, $nr, $watt, $prozent, $dry, $von, $cfg = nu
                      'ok' => preg_match('/;OK=([0-9])/', (string) $text, $m) ? (int) $m[1] : 0);
     };
     $ab = function ($grund) use ($zeige, $quelle) {
-        if ($quelle === 'mqtt') {
-            zd_log_gebremst('mq_' . strtolower($grund), 'Befehlsbruecke: Befehl ' . preg_replace('/[^a-z0-9_]/i', '', (string) $zeige)
+        if ($quelle === 'mqtt' || $quelle === 'web') {
+            zd_log_gebremst(($quelle === 'mqtt' ? 'mq_' : 'web_') . strtolower($grund), ($quelle === 'mqtt' ? 'Befehlsbruecke' : 'Schaubild') . ': Befehl ' . preg_replace('/[^a-z0-9_]/i', '', (string) $zeige)
                 . ' abgewiesen, Grund ' . $grund . '.', 60);
         } else {
             zd_ep_abweisung($grund, $zeige);
