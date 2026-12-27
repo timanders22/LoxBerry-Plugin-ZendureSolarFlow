@@ -1,92 +1,39 @@
 #!/usr/bin/env php
 <?php
-/**
- * Zendure SolarFlow - Healthcheck
- *
- * Seit LoxBerry 2.2 ruft sbin/healthcheck.pl eine ausfuehrbare Datei dieses
- * Namens im bin/-Ordner des Plugins auf, einmal mit "title", einmal mit
- * "check". Antwort ist JSON.
- *
- *   healthcheck title   -> {"title":"..."}
- *   healthcheck check   -> {"desc":"...","status":5,"result":"...","logfile":"..."}
- *
- * Statuswerte nach der LoxBerry-Skala:
- *   leer/0 unbekannt, 3 Fehler, 4 Warnung, 5 in Ordnung, 6 Hinweis
- *
- * WARUM DAS ZAEHLT: bis 0.9.11 stand der Klartext ueber eine Stoerung
- * ausschliesslich auf der Plugin-Seite. Wer sie nicht oeffnet, sieht ein
- * unauffaelliges Symbol - genau der Anwender, bei dem die Einrichtung
- * haengt, hatte keinen Weg, es zu erfahren.
- *
- * NEBENEFFEKT OHNE ZUSATZARBEIT: healthcheck.pl veroeffentlicht das Ergebnis
- * zusaetzlich retained nach MQTT unter <rechnername>/healthcheck/<titel>.
- *
- * Der Befund kommt aus zd_befund() - derselben Funktion, die auch die
- * Oberflaeche und der Meldebereich benutzen. Drei Stellen, die dasselbe
- * verschieden sagen, sind zwei zu viel.
- */
-
+/* Einstieg fuer den LoxBerry-Healthcheck, in allen Linien byte-gleich (Stamm: Werkzeuge/gemeinsam/healthcheck).
+ * Linieneigen ist nur gesund_linie.php daneben; alles Weitere steht in gesund.php. */
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
-date_default_timezone_set(@date_default_timezone_get() ?: 'Europe/Berlin');
+ini_set('display_errors', '0');
+ini_set('log_errors', '0');
+ob_start();
 
-/* Bibliothek finden - genau wie in zendure_dienst.php, aus dem eigenen
- * Ablageort abgeleitet und ohne festen Systempfad. */
-$zd_self = dirname(__FILE__);
-$zd_name = basename($zd_self);
-/* Installiert oder Archiv entscheidet der eigene Ablageort: installiert liegt
- * diese Datei unter <home>/bin/plugins/<ordner>, im ausgepackten Archiv unter
- * <archiv>/bin. Bis 0.9.25 wurden vier Kandidaten der Reihe nach probiert,
- * die beiden installierten VOR der eigenen Bibliothek - aus einem Archiv
- * unter / hiess das /webfrontend/html/plugins/bin/zd_lib.php ab der
- * Laufwerkswurzel, und der vierte (<archiv>/../webfrontend/...) lag ohnehin
- * ausserhalb des Archivs (in WSL gemessen, Pruefung-ZendureSolarFlow-0.9.26,
- * Faelle T8/T9). bin/zendure_dienst.php und bin/healthcheck tragen denselben
- * Block. */
-if (basename(dirname($zd_self)) === 'plugins') {
-    $zd_home = dirname(dirname(dirname($zd_self)));
-    $zd_kandidaten = array(
-        $zd_home . '/webfrontend/html/plugins/' . $zd_name . '/zd_lib.php',
-        $zd_home . '/webfrontend/htmlauth/plugins/' . $zd_name . '/zd_lib.php',
-    );
-} else {
-    $zd_kandidaten = array(dirname($zd_self) . '/webfrontend/html/zd_lib.php');
-}
-$zd_gefunden = false;
-foreach ($zd_kandidaten as $zd_kandidat) {
-    if (is_file($zd_kandidat)) {
-        require_once $zd_kandidat;
-        $zd_gefunden = true;
+$gesund_plugin = basename(__DIR__);
+$gesund_wurzel = basename(dirname(__DIR__)) === 'plugins' ? dirname(dirname(dirname(__DIR__))) : '';
+$gesund_modul = '';
+foreach ($gesund_wurzel !== ''
+        ? array($gesund_wurzel . '/webfrontend/html/plugins/' . $gesund_plugin,
+                $gesund_wurzel . '/webfrontend/htmlauth/plugins/' . $gesund_plugin, __DIR__)
+        : array(dirname(__DIR__) . '/webfrontend/html', dirname(__DIR__) . '/webfrontend/htmlauth', __DIR__) as $gesund_ort) {
+    if (is_file($gesund_ort . '/gesund.php')) {
+        $gesund_modul = $gesund_ort . '/gesund.php';
         break;
     }
 }
-
-$zd_argv = isset($argv) ? $argv : array();
-$zd_was = isset($zd_argv[1]) ? (string) $zd_argv[1] : 'check';
-
-if (!$zd_gefunden) {
-    /* Ohne Bibliothek laesst sich nichts feststellen - und "unbekannt" ist
-     * die richtige Antwort dafuer, nicht "in Ordnung". */
-    echo json_encode($zd_was === 'title'
-        ? array('title' => 'Zendure SolarFlow')
-        : array('desc' => 'Zendure SolarFlow', 'status' => 3,
-                'result' => 'zd_lib.php nicht gefunden - Plugin neu installieren.'));
+if ($gesund_modul === '') {
+    $gesund_marke = $gesund_wurzel . '/data/plugins/' . $gesund_plugin . '.upgrade_laeuft';
+    $gesund_seit = $gesund_wurzel !== '' && is_file($gesund_marke) ? trim((string) file_get_contents($gesund_marke)) : '';
+    $gesund_seit = preg_match('/^[0-9]{1,12}\z/', $gesund_seit) ? time() - (int) $gesund_seit : -1;
+    $gesund_update = $gesund_seit >= 0 && $gesund_seit < 3600;
+    ob_end_clean();
+    echo json_encode(array('desc' => $gesund_plugin, 'status' => $gesund_update ? 6 : 3, 'result' => $gesund_update
+        ? 'Das Plugin wird gerade aktualisiert. / The plugin is being updated.'
+        : $gesund_plugin . ': Das Plugin ist unvollständig installiert (gesund.php fehlt). / The plugin is not completely installed.'), JSON_UNESCAPED_UNICODE) . "\n";
     exit(0);
 }
+require_once $gesund_modul;
 
-if ($zd_was === 'title') {
-    echo json_encode(array('title' => 'Zendure SolarFlow'));
-    exit(0);
+$gesund = gesund_beginn(__DIR__, isset($argv[1]) ? (string) $argv[1] : 'check');
+foreach ($gesund['laden'] as $gesund_datei) {
+    require_once $gesund_datei;
 }
-
-/* Gruppe 43 (0.9.38): Form Renault NG - Fakten (lesend, kein Netz) und Urteil getrennt (zd_gesund_fakten(),
- * zd_gesund_urteil() in zd_lib.php). Grundlage bleibt zd_befund(); ohne Geraet 6 "nicht eingerichtet"; dazu
- * Warnungen fuer Rechte, Gateway V2, Anbieter haus/speicher und Befehlsbruecke. */
-$zd_b = zd_gesund_urteil(zd_gesund_fakten());
-$zd_p = zd_paths();
-echo json_encode(array(
-    'desc'    => 'Zendure SolarFlow',
-    'status'  => (int) $zd_b[0],
-    'result'  => (string) $zd_b[1],
-    'logfile' => $zd_p['log'],
-), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-exit(0);
+gesund_ende($gesund);

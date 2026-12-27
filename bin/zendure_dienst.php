@@ -761,7 +761,7 @@ function zd_abbilden($nr, array $g, array $z, $intervall)
     $alter = (isset($z['ts']) && $z['ts'] > 0) ? max(0, time() - (int) $z['ts']) : -1;
     // Als erreichbar gilt ein Geraet, wenn seine Werte nicht aelter sind als
     // das Dreifache des Abfragetakts, mindestens aber zwei Minuten.
-    $frist = max(120, 3 * (int) $intervall);
+    $frist = zd_geraete_frist($intervall);
     $ok = ($alter >= 0 && $alter <= $frist) ? 1 : 0;
 
     /* Die Quittung: hat das Geraet den zuletzt gesetzten Wert uebernommen?
@@ -2175,8 +2175,7 @@ function zd_durchgang(array $geraete, array $cfg)
     // vergleicht und nicht mit denen des vorigen Durchgangs.
     zd_satztest_schritt($geraete, $cfg);
     zd_abbild_schreiben($geraete, $cfg);
-    /* Der Befund - EINE Funktion fuer Oberflaeche, Healthcheck und Meldung.
-     * Gemeldet wird nur bei WECHSEL; eine Meldung je Durchgang waere Rauschen,
+    /* Gemeldet wird nur bei WECHSEL; eine Meldung je Durchgang waere Rauschen,
      * und wer sie abstellt, stellt auch die echte ab. */
     zd_melden(zd_befund());
 

@@ -4,7 +4,7 @@ Bindet **Zendure SolarFlow** an Loxone an — **ohne Cloud, ohne Zendure-Konto**
 Unterstützt beide lokalen Wege: die HTTP-Schnittstelle der neueren Geräte und
 lokales MQTT für die ältere Reihe.
 
-> **Version 0.9.57 — ohne Zendure-Gerät gebaut.** Aufbau, Sprachdateien,
+> **Version 0.9.58 — ohne Zendure-Gerät gebaut.** Aufbau, Sprachdateien,
 > Endpunkt und Oberfläche sind geprüft; ob die Eigenschaftsnamen der eigenen
 > Firmware passen und ob die Schreibbefehle am Gerät wirken, ist es **nicht**.
 > Deshalb 0.9.14 und nicht 1.0.0.
@@ -18,6 +18,16 @@ lokales MQTT für die ältere Reihe.
 > Die Selbstaktualisierung zeigt auf dieses Repository und ist eingeschaltet.
 > Bei gleicher Fassung wird niemandem ein Update angeboten; sobald 1.0.0
 > erscheint, greift sie von selbst.
+
+## Neu in 0.9.58
+
+- **Healthcheck in allen Plugins gleich:** Der Healthcheck läuft jetzt über ein gemeinsames Modul. Die Meldungen gibt es in Deutsch und Englisch, ein Fehler nennt den Namen des Plugins, und bricht die Selbstprüfung ab, steht das da statt eines Fragezeichens. Fehlende Haken im MQTT-Gateway V2 sind nur noch ein Hinweis, keine Warnung mehr.
+- Fehlt in der `general.json` die Angabe, ob das MQTT-Gateway von selbst startet (LoxBerry 3.0), gilt es jetzt wie bei LoxBerry selbst als eingeschaltet. Bisher meldete das Plugin dort zu Unrecht, das Gateway sei aus.
+- Der Healthcheck beanstandet die Weitergabe des Speicherstands an andere Plugins (`haus/speicher`) nicht mehr, wenn der Dienst angehalten ist; kurz nach dem Start ist es ein Hinweis statt einer Warnung.
+- **Healthcheck:** Startet der Dienst nicht, steht das dort jetzt als Fehler; bisher hieß es, er sei angehalten.
+- Während einer Aktualisierung fassen „Starten“ und „Neu starten“ den Dienst nicht an und sagen es. Die Installation startet ihn am Ende selbst, wenn er vorher lief; „Anhalten“ wirkt weiterhin und gilt auch danach.
+- Wird eine abgebrochene Aktualisierung wiederholt, etwa nach einem Stromausfall, kommen Einstellungen und Daten auf den Stand davor zurück.
+- Springt die Uhr des LoxBerry während einer Aktualisierung zurück, ruht der Hintergrundlauf trotzdem bis zu ihrem Ende. Bisher konnte er mitten in der Aktualisierung anlaufen.
 
 ## Neu in 0.9.57
 
@@ -920,16 +930,18 @@ Zwei Vorsichten sind eingebaut: die Sicherung trägt das Aktionstoken mit
 das Einlesen **weist Fremdes ab** — eine Datei, die nicht von diesem Plugin
 stammt, wird nicht „so gut es geht" übernommen.
 
-### Healthcheck — ein Befund für drei Verbraucher
+### Healthcheck und Meldungen
 
-LoxBerry ruft `bin/healthcheck` auf und erwartet JSON. Die Oberfläche zeigt
-denselben Zustand im Reiter *Test*. Und wenn etwas kippt, soll eine Meldung
-kommen.
+LoxBerry fragt den Zustand des Plugins täglich, nach einem Neustart und auf
+Knopfdruck ab (*Healthcheck*). Ein Fehler ist es, wenn der Dienst steht, die
+Einstellungen beschädigt sind oder kein Gerät mehr antwortet; antwortet eines
+von mehreren nicht, ist es eine Warnung. Als stumm gilt ein Gerät nach dem
+Dreifachen des Abfragetakts, frühestens nach zwei Minuten.
 
-Drei Verbraucher, **eine** Quelle: `zd_befund()`. Die Meldung geht nur beim
-**Wechsel** hinaus, nicht bei jedem Durchgang — eine Benachrichtigung, die
-jede Minute dasselbe sagt, wird abgeschaltet und meldet danach auch das
-Wichtige nicht mehr.
+Unabhängig davon meldet der Dienst selbst, wenn etwas kippt (`zd_befund()`).
+Diese Meldung geht nur beim **Wechsel** hinaus, nicht bei jedem Durchgang —
+eine Benachrichtigung, die jede Minute dasselbe sagt, wird abgeschaltet und
+meldet danach auch das Wichtige nicht mehr.
 
 ### Verfall in der Warteschlange — ein alter Befehl ist ein falscher
 

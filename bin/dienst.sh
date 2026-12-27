@@ -129,6 +129,8 @@ PID="$PDATA/dienst.pid"
 # Punkt im Namen haelt den Ordner aus dem "rm -rf <ordner>/" heraus.
 PBESTAND="$LBHOMEDIR/data/plugins/$PNAME.bestand"
 SOLL="$PBESTAND/soll_laufen"
+# Der letzte Start ist gescheitert (Unixzeit).
+GESCHEITERT="$PBESTAND/start_gescheitert"
 LOGDATEI="$PLOG/zendure.log"
 # In LOGDATEI schreibt nur das Programm selbst; seine Ausgabe geht in STARTLOG, bei jedem Start geleert.
 STARTLOG="$PLOG/zendure_start.log"
@@ -230,6 +232,11 @@ marke_gilt() {
     return 1
 }
 
+start_gescheitert() {
+    mkdir -p "$(dirname "$GESCHEITERT")" 2>/dev/null
+    { date +%s > "$GESCHEITERT"; } 2>/dev/null
+}
+
 starten() {
     if [ "$INSTALLIERT" != "1" ]; then
         nicht_installiert
@@ -245,15 +252,18 @@ starten() {
     # nicht startet, auch keinen Ordner an.
     ordner_anlegen
     if laeuft; then
+        rm -f "$GESCHEITERT"
         echo "laeuft bereits (PID $(cat "$PID"))"
         return 0
     fi
     if ! command -v php >/dev/null 2>&1; then
         echo "FEHLER: PHP nicht gefunden - ohne PHP laeuft der Dienst nicht."
+        start_gescheitert
         return 1
     fi
     if [ ! -f "$SKRIPT" ]; then
         echo "FEHLER: $SKRIPT fehlt. Plugin neu installieren."
+        start_gescheitert
         return 1
     fi
     if [ ! -f "$PCONFIG/zendure.json" ]; then
@@ -283,6 +293,7 @@ starten() {
     I=0
     while [ "$I" -lt 20 ]; do
         if laeuft; then
+            rm -f "$GESCHEITERT"
             echo "gestartet (PID $(cat "$PID"))"
             return 0
         fi
@@ -305,6 +316,7 @@ starten() {
     # Minutentakt in denselben Fehlschlag - ausloesbar allein dadurch, dass
     # jemand "Dienst starten" drueckt, bevor ein Geraet eingetragen ist.
     rm -f "$SOLL"
+    start_gescheitert
     echo "FEHLER: Start fehlgeschlagen - siehe $STARTLOG und $LOGDATEI"
     return 1
 }
@@ -340,7 +352,7 @@ horcher_einsammeln() {
 }
 
 anhalten() {
-    rm -f "$SOLL"
+    rm -f "$SOLL" "$GESCHEITERT"
     if ! laeuft; then
         rm -f "$PID"
         # Herrenlose Horcher trotzdem einsammeln

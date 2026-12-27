@@ -46,6 +46,7 @@ require_once __DIR__ . '/haus_anbieter.php';
 require_once __DIR__ . '/sicherung.php';
 require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.9.53, Regeln/07)
+require_once __DIR__ . '/gesund.php';
 
 
 /* Den LoxBerry-Wurzelordner ohne festen Systempfad bestimmen.
@@ -784,9 +785,9 @@ function zd_config_speichern($cfg)
  *   art=http  braucht ip (oder Hostnamen)
  *   art=mqtt  braucht prodkey und deviceid
  */
-function zd_geraete()
+function zd_geraete($cfg = null)
 {
-    $cfg = zd_config();
+    if (!is_array($cfg)) { $cfg = zd_config(); }
     $modelle = zd_modelle();
     $out = array();
     $n = 0;
@@ -997,6 +998,12 @@ function zd_ok_grenze(array $cfg)
     return 3 * max(5, (int) (isset($cfg['intervall']) ? $cfg['intervall'] : 15));
 }
 
+/** So alt duerfen die Werte eines Geraets sein, bevor es als stumm gilt (Dienst, Lesezeit, Healthcheck). */
+function zd_geraete_frist($intervall)
+{
+    return max(120, 3 * (int) $intervall);
+}
+
 /**
  * Die Geraetewerte mit OK und ALTER zur LESEZEIT (Befund Code 2, 29.09.2026).
  *
@@ -1007,8 +1014,7 @@ function zd_ok_grenze(array $cfg)
  *   ALTER = Alter beim Schreiben + Alter des Abbilds
  *   OK    = 1 nur, wenn der Dienst es beim Schreiben so sah, das Abbild
  *           nicht aelter als zd_ok_grenze() ist UND das ALTER innerhalb
- *           der Frist des Dienstes liegt (max(120 s, 3 x Takt), dieselbe
- *           Rechnung wie in zd_abbilden()).
+ *           der Frist des Dienstes liegt (zd_geraete_frist()).
  */
 function zd_werte_jetzt(array $cfg)
 {
@@ -1016,7 +1022,7 @@ function zd_werte_jetzt(array $cfg)
     $werte = isset($l['geraete']) && is_array($l['geraete']) ? $l['geraete'] : array();
     $abbild = (isset($l['ts']) && (int) $l['ts'] > 0) ? max(0, time() - (int) $l['ts']) : -1;
     $frisch = ($abbild >= 0 && $abbild <= zd_ok_grenze($cfg));
-    $frist = max(120, 3 * (int) (isset($cfg['intervall']) ? $cfg['intervall'] : 15));
+    $frist = zd_geraete_frist(isset($cfg['intervall']) ? $cfg['intervall'] : 15);
     foreach ($werte as $nr => $w) {
         if (!is_array($w)) {
             unset($werte[$nr]);
@@ -1757,7 +1763,7 @@ function zd_log_gebremst($schluessel, $text, $sekunden = 3600)
  * enthaelt. Prozessnummern werden wiederverwendet; die PID-Datei kann aus
  * einem abgestuerzten Lauf stammen.
  *
- * Das ist hier keine Schoenheitsfrage, denn an dieser Antwort haengen drei
+ * Das ist hier keine Schoenheitsfrage, denn an dieser Antwort haengen
  * Entscheidungen, nicht nur eine Anzeige:
  *   webfrontend/html/index.php  der unangemeldete Loxone-Endpunkt reiht einen
  *                               Schaltbefehl nur ein, wenn ein Dienst laeuft -
@@ -1765,8 +1771,8 @@ function zd_log_gebremst($schluessel, $text, $sekunden = 3600)
  *                               Miniserver die klare Absage und legt einen
  *                               Befehl in eine Warteschlange, die niemand
  *                               abarbeitet.
- *   zd_befund()                 speist bin/healthcheck (LoxBerry-Statusseite,
- *                               retained nach MQTT) und zd_melden().
+ *   zd_gesund_lage()            speist den Healthcheck des LoxBerry,
+ *   zd_befund()                 die Meldungen (zd_melden()).
  *   webfrontend/htmlauth        Anzeige im Reiter Einstellungen und im Test.
  *
  * Geprueft wird deshalb argumentweise, genau wie laeuft() in bin/dienst.sh
@@ -1831,6 +1837,12 @@ function zd_dienst_pid()
 function zd_dienst_soll()
 {
     return is_file(zd_paths()['soll']) ? 1 : 0;
+}
+
+/** Der letzte Start ist gescheitert (Merker aus bin/dienst.sh). */
+function zd_start_gescheitert()
+{
+    return is_file(dirname(zd_paths()['soll']) . '/start_gescheitert');
 }
 
 /**
@@ -1910,12 +1922,21 @@ function zd_bestand_sichern()
     return true;
 }
 
+/** Unter der Update-Marke: der Satz fuer die Seite, sonst ''. */
+function zd_dienst_sperre($befehl = 'restart')
+{
+    $p = zd_paths();
+    return gesund_dienst_sperre($p['home'], $p['plugin'], $befehl);
+}
+
 /** $befehl ist 'start', 'stop' oder 'restart'. Rueckgabe: array(ok, Ausgabe) */
 function zd_dienst($befehl)
 {
     if (!in_array($befehl, array('start', 'stop', 'restart'), true)) {
         return array(0, zd_t('EINST.M_DIENST_UNBEKANNT'));
     }
+    $sperre = zd_dienst_sperre($befehl);
+    if ($sperre !== '') { return array(0, $sperre); }
     $skript = zd_paths()['bindir'] . '/dienst.sh';
     if (!is_file($skript)) {
         return array(0, sprintf(zd_t('EINST.M_DIENSTSH_FEHLT'), $skript));
@@ -3454,12 +3475,9 @@ function zd_gateway_fassung()
     return array('gefunden' => $f > 0 ? 1 : 0, 'fassung' => $f);
 }
 
-/* ---------------- Befund, Healthcheck und Meldung ----------------
+/* ---------------- Befund fuer die Meldungen (zd_melden()) ----------------
  *
- * EINE Funktion, drei Verbraucher: die Oberflaeche, bin/healthcheck und der
- * Meldebereich. Drei Stellen, die dasselbe verschieden sagen, sind zwei zu
- * viel - und genau so entsteht der Fall, in dem die Plugin-Seite Klartext
- * zeigt und das Symbol auf der Startseite unauffaellig bleibt.
+ * Der Healthcheck liest zd_gesund_lage().
  *
  * Die Statuswerte sind die von LoxBerry: 3 Fehler, 4 Warnung, 5 in Ordnung,
  * 6 Hinweis.
@@ -4089,7 +4107,7 @@ function zd_mqtt_zustand()
     };
     return array(
         'gefunden'   => 1,
-        'autostart'  => in_array((string) $hol('Gatewayautostart', 'gatewayautostart'), array('1', 'true'), true) ? 1 : 0,
+        'autostart'  => gesund_autostart($hol('Gatewayautostart', 'gatewayautostart')) ? 1 : 0,
         'udpport'    => (int) $hol('Udpinport', 'udpinport'),
         'broker'     => (string) $hol('Brokerhost', 'brokerhost'),
         'brokerport' => (string) $hol('Brokerport', 'brokerport'),
@@ -5735,7 +5753,7 @@ function zd_t($schluessel)
  * Bauvorschrift wz_bild/GRUPPE43_BAUVORSCHRIFT.md Abschnitt 3 (Z1-Z6); Entscheidungen ENTSCHEIDUNGEN_GRUPPEN42_44.md
  * mit ENTWURF_GRUPPE43_TIBBER_ZENDURE.md (E2, E7-E11, B1-B3). Abschriften: Haus-Sitzung, Anbieter und Leser von
  * tb_haus_*() (Spotpreis Tibber 0.9.33, selbst Abschrift aWATTar/Marstek), V2-Pruefzeile von tb_v2_*(), Bruecke nach
- * marstek_bruecke_*() (Marstek Venus E 1.1.28), Gesundheit nach rn_gesund_*() (Renault NG 2.1.20). Die Anbieterregel
+ * marstek_bruecke_*() (Marstek Venus E 1.1.28). Die Anbieterregel
  * selbst steht im gemeinsamen Stueck haus_anbieter.php (hanb_*(), byte-gleich in allen Anbieter-Linien).
  * ================================================================== */
 
@@ -6021,7 +6039,7 @@ function zd_vorlage_bruecke()
     return array('VQ_zendure_mqtt.xml', bb_vorlage($l, zd_host(), $port > 0 ? $port : 11884));
 }
 
-/** Zustand der Bruecke fuer Reiter MQTT, Reiter Test und Healthcheck: array(true laeuft | false steht/defekt | null aus,
+/** Zustand der Bruecke fuer Reiter MQTT und Reiter Test: array(true laeuft | false steht/defekt | null aus,
  *  Text). Abschrift marstek_bruecke_zustand(). */
 function zd_bruecke_zustand()
 {
@@ -6104,56 +6122,16 @@ function zd_v2_haken($cfg = null, $geraete = null)
     return $aus;
 }
 
-/** Die angehakten Datenpunkte aus subscriptions.json: Id => noncached; null = unlesbar. Abschrift tb_v2_abos(). */
+/** Die angehakten Themen des MQTT-Gateways V2 (gesund.php): Thema => Noncached, null = nicht lesbar. */
 function zd_v2_abos($daten)
 {
-    if (!is_array($daten)) { return null; }
-    $liste = array();
-    foreach (array('Subscriptions', 'subscriptions') as $s) {
-        if (isset($daten[$s]) && is_array($daten[$s])) {
-            $liste = $daten[$s];
-            break;
-        }
-    }
-    $abo = array();
-    foreach ($liste as $e) {
-        if (!is_array($e)) { continue; }
-        $id = '';
-        foreach (array('Id', 'id', 'Topic', 'topic') as $k) {
-            if (isset($e[$k]) && is_string($e[$k])) {
-                $id = $e[$k];
-                break;
-            }
-        }
-        if ($id === '') { continue; }
-        $nc = false;
-        foreach (array('Noncached', 'noncached') as $k) {
-            if (isset($e[$k])) {
-                $nc = ($e[$k] === true || in_array(strtolower(trim((string) $e[$k])), array('1', 'true', 'yes', 'on'), true));
-            }
-        }
-        $abo[$id] = $nc;
-    }
-    return $abo;
+    return gesund_abos($daten);
 }
 
-/** Soll gegen Ist: array(1|0, fehlt[], noncached_falsch[], da, soll). Abschrift tb_v2_haken_abgleich(). */
+/** Soll gegen Ist (gesund.php): array(1|0, fehlt, noncached_fehlt, noncached_zu_viel, angehakt, soll). */
 function zd_v2_haken_abgleich(array $soll, array $abo)
 {
-    $fehlt = array();
-    $nc = array();
-    $da = 0;
-    foreach ($soll as $e) {
-        if (!array_key_exists($e['thema'], $abo)) {
-            $fehlt[] = $e['name'];
-            continue;
-        }
-        $da++;
-        if ((bool) $abo[$e['thema']] !== (bool) $e['noncached']) {
-            $nc[] = $e['name'] . ($e['noncached'] ? ' (Noncached fehlt)' : ' (Noncached zu viel)');
-        }
-    }
-    return array(($fehlt || $nc) ? 0 : 1, $fehlt, $nc, $da, count($soll));
+    return gesund_haken_abgleich($soll, $abo);
 }
 
 /**
@@ -6180,13 +6158,14 @@ function zd_v2_haken_lage($cfg = null, $soll = null, $abo = false, $fassung = nu
         $abo = ($f !== '' && is_file($f)) ? zd_v2_abos(json_decode((string) @file_get_contents($f), true)) : null;
     }
     if ($abo === null) { return array(2, zd_t('TEST.V2_UNKLAR')); }
-    list($ok, $fehlt, $nc, $da, $zahl) = zd_v2_haken_abgleich($soll, $abo);
+    list($ok, $fehlt, $nc_fehlt, $nc_zuviel, $da, $zahl) = zd_v2_haken_abgleich($soll, $abo);
     $txt = sprintf(zd_t('TEST.V2_ZAHL'), $da, $zahl);
     if ($fehlt) {
         $txt .= ' ' . sprintf(zd_t('TEST.V2_FEHLT'), implode(', ', array_slice($fehlt, 0, 12))
             . (count($fehlt) > 12 ? ' ...' : ''));
     }
-    if ($nc) { $txt .= ' ' . sprintf(zd_t('TEST.V2_NC'), implode(', ', $nc)); }
+    if ($nc_fehlt) { $txt .= ' ' . gesund_t('HAKEN_NC', gesund_aufzaehlung($nc_fehlt)); }
+    if ($nc_zuviel) { $txt .= ' ' . gesund_t('HAKEN_NC_ZUVIEL', gesund_aufzaehlung($nc_zuviel)); }
     return array($ok, $txt);
 }
 
@@ -6652,7 +6631,7 @@ function zd_haus_waehlen($cfg, $jetzt = null)
     list($z, $hinweis) = hanb_waehlen(ZD_HAUS_NAME, isset($c['speicher']) ? $c['speicher'] : array(), $jetzt);
     $r = zd_haus_sitzung(array('haus/speicher/anbieter' => array(ZD_HAUS_NAME, true)), array(), array(), 0);
     if ($r['lage'] !== 'ok' || $r['gesendet'] < 1) {
-        return array(sprintf(zd_t('HAUS.W_BROKER'), $r['lage']), 'warn');
+        return array(sprintf(zd_t('HAUS.W_BROKER'), zd_t('HAUS.G_' . ($r['lage'] === 'ok' ? 'KEIN_BROKER' : strtoupper((string) $r['lage'])))), 'warn');
     }
     zd_haus_zustand_setzen($z);
     @unlink(zd_haus_merker_datei());
@@ -6706,7 +6685,7 @@ function zd_haus_testzeile($cfg, $jetzt = null)
         return array(-1, $vor . zd_t('HAUS.T_NIE'));
     }
     $alter = max(0, $jetzt - (int) $sz['zeit']);
-    if ((string) $sz['lage'] !== 'ok') { return array(0, $vor . sprintf(zd_t('HAUS.T_BROKER'), (string) $sz['lage'], $alter)); }
+    if ((string) $sz['lage'] !== 'ok') { return array(0, $vor . sprintf(zd_t('HAUS.T_BROKER'), zd_t('HAUS.G_' . strtoupper((string) $sz['lage'])), $alter)); }
     $soc = isset($sz['soc']) ? (string) $sz['soc'] : '-1';
     $ok = ($alter <= 150 && hanb_ampel($z) === 1) ? 1 : 0;
     return array($ok, $vor . ($soc !== '-1' ? sprintf(zd_t('HAUS.T_OK'), $alter, $soc) : sprintf(zd_t('HAUS.T_OHNE'), $alter)));
@@ -6840,55 +6819,44 @@ function zd_neue_schluessel_0938()
     return array('haus_speicher_ein', 'befehle_mqtt_ein', 'endpunkt_ein');
 }
 
-/* ---------- Gesundheit (Healthcheck nach Renault NG 2.1.20) ---------- */
+/* ---------- Healthcheck ---------- */
 
-/** Die Fakten des Healthchecks - nur lesend, kein Netz, kein Broker. Grundlage bleibt zd_befund() (Oberflaeche und
- *  Meldung sagen dasselbe). */
-function zd_gesund_fakten()
+/** Fakten fuer den Healthcheck; Rueckgabe siehe Kopf von gesund.php. Ueberall die gelesene Konfiguration mitgeben: zd_config() heilt. */
+function zd_gesund_lage()
 {
-    $cfg = zd_config(false);
     $p = zd_paths();
-    $f = array();
-    $f['befund'] = zd_befund();
-    $f['geraete'] = count(zd_geraete());
-    $f['rechte'] = is_file($p['config']) ? substr(sprintf('%o', fileperms($p['config'])), -4) : '';
-    $f['v2'] = $f['geraete'] > 0 ? zd_v2_haken_lage($cfg) : null;
-    $f['haus'] = (!empty($cfg['haus_speicher_ein']) && !empty($cfg['mqtt_ein'])) ? zd_haus_testzeile($cfg) : null;
-    $f['bruecke'] = (!empty($cfg['befehle_mqtt_ein']) && !empty($cfg['mqtt_ein'])) ? zd_bruecke_zustand() : null;
-    return $f;
-}
-
-/**
- * Das Urteil (rein): array(Status, Text) - 3 Fehler, 4 Warnung, 5 in Ordnung, 6 Hinweis (Regeln/03 :73-78). Ohne
- * Geraet 6 "nicht eingerichtet" (Text aus zd_befund()); sonst zd_befund() als Grundlage, dazu Warnungen (4): die
- * Konfiguration traegt nicht 0600, Gateway V2 mit fehlenden Haken, Anbieter haus/speicher gescheitert (Testzeile 0),
- * Befehlsbruecke soll laufen und steht.
- */
-function zd_gesund_urteil(array $f)
-{
-    $b = $f['befund'];
-    if ((int) $f['geraete'] === 0) {
-        return array(6, (string) $b['text']);
+    $cfg = zd_config(false);
+    $geraete = zd_geraete($cfg);
+    $b = array($geraete ? gesund_b_rechte($p['config']) : null);
+    $jung = -1;
+    if (!$geraete) { $b[] = gesund_b_einrichten(zd_t('GESUND.KEIN_GERAET')); }
+    if ($geraete) {
+        $laeuft = zd_dienst_pid() > 0;
+        $b[] = gesund_b_dienst(zd_dienst_soll() === 1 || zd_start_gescheitert(), $laeuft);
+        $frist = zd_geraete_frist($cfg['intervall']);
+        $werte = zd_werte_jetzt($cfg);
+        $stumm = array();
+        foreach ($geraete as $n => $g) {
+            $a = isset($werte[$n]) ? (int) $werte[$n]['alter'] : -1;
+            if ($a >= 0 && ($jung < 0 || $a < $jung)) { $jung = $a; }
+            if ($a < 0 || $a > $frist) { $stumm[] = $g['name']; }
+        }
+        if ($laeuft) {
+            $seit = gesund_dateialter($p['datadir'] . '/dienst.pid');
+            $alt = gesund_b_alter('ABRUF', $jung, $frist, null, $seit);
+            $b[] = $alt;
+            if ($alt === null && ($seit < 0 || $seit > $frist)) { $b[] = gesund_b_stumm($stumm); }
+            if (!empty($cfg['haus_speicher_ein']) && !empty($cfg['mqtt_ein'])) {
+                list($stand, $text) = zd_haus_testzeile($cfg);
+                $an = gesund_laufzeit();
+                $neu = ($seit >= 0 && $seit < 300) || ($an >= 0 && $an < GESUND_HOCHFAHREN);
+                if ($stand === 0) { $b[] = array($neu ? 6 : 4, sprintf(zd_t('GESUND.ANBIETER'), $text)); }
+            }
+        }
     }
-    $status = (int) $b['status'];
-    $befunde = array((string) $b['text']);
-    $setze = function ($s, $t) use (&$status, &$befunde) {
-        if ($s === 3 || ($s === 4 && ($status === 5 || $status === 6))) { $status = $s; }
-        $befunde[] = $t;
-    };
-    if ($f['rechte'] !== '' && $f['rechte'] !== '0600') {
-        $setze(4, 'Die Konfiguration traegt die Rechte ' . $f['rechte'] . ' statt 0600');
-    }
-    if (is_array($f['v2']) && $f['v2'][0] === 0) {
-        $setze(4, 'Gateway V2: ' . $f['v2'][1]);
-    }
-    if (is_array($f['haus']) && $f['haus'][0] === 0) {
-        $setze(4, 'Anbieter haus/speicher: ' . $f['haus'][1]);
-    }
-    if (is_array($f['bruecke']) && $f['bruecke'][0] === false) {
-        $setze(4, 'Befehlsbruecke: ' . $f['bruecke'][1]);
-    }
-    return array($status, implode(' - ', $befunde));
+    $mqtt = !empty($cfg['mqtt_ein']);
+    return array('bereit' => (bool) $geraete, 'befunde' => $b, 'gut' => gesund_gut('ABRUF', $jung),
+        'mqtt' => $mqtt ? 'udp' : '', 'haken' => $mqtt ? zd_v2_haken($cfg, $geraete) : null);
 }
 
 /**

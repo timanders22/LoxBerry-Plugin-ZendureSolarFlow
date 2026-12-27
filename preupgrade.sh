@@ -5,6 +5,8 @@
 # [upgrade_daten] upgrade_daten.sh (neben diesem Skript) den ganzen Datenordner.
 UPGD_ORDNER="$3"; UPGD_WURZEL="$5"
 [ -f "$(dirname "$0")/upgrade_daten.sh" ] || { echo "<FAIL> Der Baustein upgrade_daten.sh fehlt neben $(basename "$0") - das Paket ist unvollstaendig, nichts angefasst."; exit 2; }
+# [upgrade_daten] Einstellungen und Dienstmerker festhalten; nach einem abgebrochenen Update zuerst dessen Stand herstellen.
+. "$(dirname "$0")/upgrade_daten.sh" && upgrade_daten_anfang "$UPGD_ORDNER" "$UPGD_WURZEL" "$(dirname "$0")"
 
 ARGV3=$3
 ARGV5=$5
@@ -348,7 +350,7 @@ if [ -d "$ZD_DATEN" ]; then
     if [ "$ZD_OK" = "1" ]; then
         [ -n "$ZD_NAMEN" ] && echo "<INFO> Fuer das Update gesichert:$ZD_NAMEN."
     else
-        echo "<WARNING> Nicht alle Laufzeitdateien liessen sich sichern ($ZD_SICHER) - Merker gehen beim Update verloren."
+        echo "<WARNING> Nicht alle Laufzeitdateien liessen sich sichern ($ZD_SICHER)."
         ZS_FEHL="$ZS_FEHL Laufzeitdateien"
     fi
 fi
