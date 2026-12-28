@@ -4,7 +4,7 @@ Bindet **Zendure SolarFlow** an Loxone an — **ohne Cloud, ohne Zendure-Konto**
 Unterstützt beide lokalen Wege: die HTTP-Schnittstelle der neueren Geräte und
 lokales MQTT für die ältere Reihe.
 
-> **Version 0.9.58 — ohne Zendure-Gerät gebaut.** Aufbau, Sprachdateien,
+> **Version 0.9.59 — ohne Zendure-Gerät gebaut.** Aufbau, Sprachdateien,
 > Endpunkt und Oberfläche sind geprüft; ob die Eigenschaftsnamen der eigenen
 > Firmware passen und ob die Schreibbefehle am Gerät wirken, ist es **nicht**.
 > Deshalb 0.9.14 und nicht 1.0.0.
@@ -18,6 +18,22 @@ lokales MQTT für die ältere Reihe.
 > Die Selbstaktualisierung zeigt auf dieses Repository und ist eingeschaltet.
 > Bei gleicher Fassung wird niemandem ein Update angeboten; sobald 1.0.0
 > erscheint, greift sie von selbst.
+
+## Neu in 0.9.59
+
+- **Berichtigt – falscher Alarm nach Update oder Neustart:** Stand der Dienst länger als zwei Minuten, meldete er beim Start sofort „Kein Gerät antwortet“ und kurz darauf die Entwarnung, vor allem bei Geräten über MQTT. Jetzt bekommt jedes Gerät nach dem Start des Dienstes erst seine Frist (das Dreifache des Abfragetakts, mindestens zwei Minuten). Ein weiterhin stummes Gerät wird danach einmal gemeldet.
+- Dasselbe gilt für ein neu eingetragenes Gerät. Bisher galt es sofort als stumm, auch im Healthcheck.
+- **Berichtigt – ein Gerät, das nie antwortet:** Antwortete nach einer Neuinstallation ein Gerät von Anfang an nicht, kam nie eine Meldung, auch dann nicht, wenn später alle Geräte ausfielen. Jetzt wird es nach seiner Frist einmal gemeldet.
+- **Berichtigt – ein weiteres Gerät fällt aus:** Antwortet schon ein Gerät nicht und fällt ein zweites aus, wird auch das gemeldet. Bisher blieb es still, solange noch irgendein Gerät antwortete.
+- Der Healthcheck und die Meldung urteilen jetzt nach derselben Regel. Bisher zeigte der Healthcheck kurz nach dem Start nur einen Hinweis, während gleichzeitig eine Fehlermeldung kam.
+- Das erste Eintragen und das Austragen aller Geräte lösen keine Benachrichtigung mehr aus. „Wieder in Ordnung“ kommt nur noch, wenn vorher eine Störung gemeldet wurde.
+- **Mehrere Schreiber:** Die wählbare LoxBerry-Meldung der Schreiber-Wache kommt nur noch, wenn ein weiterer Schreiber dazukommt. Bisher kam sie bei jeder Unterbrechung derselben Runde erneut. Vergessen werden die Schreiber erst, wenn einen Tag lang nur einer davon Befehle geschickt hat. Schalten Sie die Meldung ein, während schon mehrere Schreiber Befehle schicken, kommt sie jetzt auch; bisher blieb sie aus.
+- **Berichtigt – Störungen an SignalBot:** War die Meldung an SignalBot eingeschaltet, kamen Störungen des Speichers und „wieder in Ordnung“ dort trotzdem nie an. Jetzt gehen sie hinaus. Ist nur die Meldung gewählt und nicht die Ansage, wird auch nichts mehr angesagt.
+- **Ansagen und SignalBot:** Hat sich eine Störung schon erledigt, bevor die Meldung hinausgeht, wird sie nicht mehr gesendet. Was während einer laufenden Ansage dazukommt, geht gleich danach hinaus und bleibt nicht liegen. Tritt dieselbe Störung nach einer Entwarnung bald wieder ein und hält an, kommt die zweite Meldung, sobald die eingestellte Sperre („Dieselbe Meldung frühestens wieder nach“) vorbei ist; bisher blieb sie aus. Ist der MQTT-Broker gerade nicht erreichbar, geht die Meldung an SignalBot hinaus, sobald er wieder da ist; bisher ging sie verloren.
+- **Geräte entfernt oder umsortiert:** Das Plugin erkennt ein stummes Gerät jetzt an seiner Adresse und nicht mehr an seiner Nummer in der Liste. Wird darüber ein Eintrag entfernt oder eingefügt, kommt seine Meldung nicht noch einmal. Wird das gemeldete Gerät selbst entfernt, kommt keine Entwarnung mehr. Das gilt auch für die Schreiber-Wache.
+- **Haken aus, während eine Meldung auf den Broker wartet:** Wird bei SignalBot nur der Haken des Anlasses ausgeschaltet und die Ansage eingeschaltet, sagt das Plugin die Störung jetzt an. Bisher blieb es dann still.
+- **Healthcheck bei voller oder gesperrter Speicherkarte:** Lassen sich Daten- oder Konfigurationsordner des Plugins nicht beschreiben, nennt der Healthcheck das jetzt als Warnung.
+- **LoxBerry-Benachrichtigung geht nicht mehr verloren:** Nimmt der Webserver des LoxBerry sie gerade nicht an, etwa kurz nach einem Stromausfall, versucht es das Plugin später erneut. Sie zählt im LoxBerry jetzt als Meldung dieses Plugins; bisher zählte sie als Meldung des Systems. Danach richtet sich, ob der LoxBerry dazu eine E-Mail schickt.
 
 ## Neu in 0.9.58
 
@@ -936,10 +952,13 @@ LoxBerry fragt den Zustand des Plugins täglich, nach einem Neustart und auf
 Knopfdruck ab (*Healthcheck*). Ein Fehler ist es, wenn der Dienst steht, die
 Einstellungen beschädigt sind oder kein Gerät mehr antwortet; antwortet eines
 von mehreren nicht, ist es eine Warnung. Als stumm gilt ein Gerät nach dem
-Dreifachen des Abfragetakts, frühestens nach zwei Minuten.
+Dreifachen des Abfragetakts, frühestens nach zwei Minuten. Nach dem Start des
+Dienstes und nach dem Eintragen eines Geräts beginnt diese Frist neu; bis dahin
+ist es nur ein Hinweis.
 
-Unabhängig davon meldet der Dienst selbst, wenn etwas kippt (`zd_befund()`).
-Diese Meldung geht nur beim **Wechsel** hinaus, nicht bei jedem Durchgang —
+Unabhängig davon meldet der Dienst selbst, wenn etwas kippt (`zd_befund()`),
+nach derselben Regel wie der Healthcheck. Diese Meldung geht nur beim **Wechsel** hinaus und wenn ein weiteres Gerät
+nicht mehr antwortet, nicht bei jedem Durchgang —
 eine Benachrichtigung, die jede Minute dasselbe sagt, wird abgeschaltet und
 meldet danach auch das Wichtige nicht mehr.
 

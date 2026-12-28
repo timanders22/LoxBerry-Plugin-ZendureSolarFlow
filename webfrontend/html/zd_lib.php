@@ -762,10 +762,15 @@ function zd_config_speichern($cfg)
             $cfg[$zd_k] = $zd_v;
         }
     }
+    $bisher = zd_config(false);
+    $eben_ein = !empty($cfg['wache_lb_melden']) && empty($bisher['wache_lb_melden']);
     // Die Konfiguration enthaelt das Broker-Passwort - deshalb 0600, nicht 0644.
     if (!zd_json_schreiben($p['config'], $cfg, 0600)) {
         return false;
     }
+    zd_merker_umziehen(array_map('zd_wache_geraetekennung', zd_geraete($bisher)), array_map('zd_wache_geraetekennung', zd_geraete($cfg)),
+        array($p['datadir'] . '/schreiber_geraet%d.json', $p['datadir'] . '/wache_runde_geraet%d'));
+    if ($eben_ein) { foreach (zd_geraete() as $nr => $g) { meld_merker_schreiben(zd_wache_runde_datei($nr), '|', 0600); } }     // '|': eingeschaltet, noch niemand genannt
     /* Die Zweitschrift wird NICHT erneuert, wenn der neue Stand das
      * Aktionstoken nicht traegt, das dort steht. Sie ist der einzige
      * Rueckweg; ein Stand ohne Geheimnis darf ihn nicht ueberschreiben.
@@ -2268,8 +2273,8 @@ function zd_befehl_absetzen($befehl, $wartezeit = null)
  *     hoechstens eine je Fenster,
  *   - in der Antwort (;SCHREIBER=n, vor MELDUNG),
  *   - im Reiter Test (die Schreiber der letzten 24 h je Geraet),
- *   - bei einer neuen Runde und nur mit wache_lb_melden (ab Werk aus) als
- *     LoxBerry-Meldung.
+ *   - nur mit wache_lb_melden (ab Werk aus) als LoxBerry-Meldung, wenn in der
+ *     Runde ein Schreiber steht, der noch nicht gemeldet ist (zd_wache_lb_runde()).
  * Abgewiesen wird dadurch NICHTS. Der Trockenlauf (&dry=1) merkt sich nichts, prueft
  * die Sperre aber wie echt.
  *
@@ -2327,6 +2332,32 @@ function zd_wache_gilt($aktion)
 function zd_wache_datei($nr)
 {
     return zd_paths()['datadir'] . '/schreiber_geraet' . (int) $nr . '.json';
+}
+
+/** Rueckt ein Geraet auf eine andere Nummer oder bekommt eine Nummer ein anderes Geraet, zieht das unter der Nummer Gemerkte mit.
+ *  $vor, $nach: Nummer => Anschrift, $dateien: Pfade mit %d. */
+function zd_merker_umziehen(array $vor, array $nach, array $dateien)
+{
+    $inhalt = array();
+    $weg = array_diff_assoc($vor, $nach);
+    $dazu = array_diff_assoc($nach, $vor);
+    foreach ($weg + $dazu as $n => $a) {
+        foreach ($dateien as $f) {
+            if (isset($weg[$n])) { $inhalt[$a][$f] = meld_merker_lesen(sprintf($f, $n)); }
+            meld_merker_schreiben(sprintf($f, $n), '');
+        }
+    }
+    foreach ($dazu as $n => $a) {
+        foreach (isset($inhalt[$a]) ? $inhalt[$a] : array() as $f => $text) {
+            if ($text !== '') { meld_merker_schreiben(sprintf($f, $n), $text, 0600); }
+        }
+    }
+}
+
+/** Woran die Meldungen ein Geraet wiedererkennen: zd_wache_geraetekennung(), kurz. Die Nummer wandert, wenn eine Zeile der Liste wegfaellt. */
+function zd_meld_kennung(array $g)
+{
+    return 'g' . substr(md5(zd_wache_geraetekennung($g)), 0, 8);
 }
 
 /** Woran der Merker sein Geraet erkennt: Weg und Adresse (bzw. Produkt- und Geraetekennung).
@@ -2563,6 +2594,26 @@ function zd_wache_fortschreiben(array $m, $geraet, $von, $ip, $art, $abgewiesen,
                  array_values($fenster), $melden, $neu);
 }
 
+/** Die gemeldeten Schreiber der Wache, im Datenordner: sie ueberstehen Neustart und Update. */
+function zd_wache_runde_datei($nr)
+{
+    return zd_paths()['datadir'] . '/wache_runde_geraet' . (int) $nr;
+}
+
+/**
+ * Die mit einer LoxBerry-Meldung schon genannten Schreiber; $neu ergaenzt sie. $f: zd_wache_runde_datei(), $m: der
+ * fortgeschriebene Merker. Vergessen werden sie, wenn die Meldung aus ist (!$an) oder 24 h lang nur ein Schreiber da war.
+ */
+function zd_wache_lb_runde($f, $an, array $m, $jetzt, array $neu = array())
+{
+    $alt = meld_merker_lesen($f);
+    $x = empty($m['schreiber']) ? array() : reset($m['schreiber']);
+    $allein = isset($x['erst']) && count($m['schreiber']) < 2 && $jetzt - (int) $x['erst'] >= ZD_WACHE_AUFBEWAHREN_S;
+    $l = $an && !$allein ? array_slice(array_unique(array_merge(array_filter(explode('|', $alt)), $neu)), -50) : array();
+    if (implode('|', $l) !== $alt) { meld_merker_schreiben($f, implode('|', $l), 0600); }
+    return $l;
+}
+
 /** Ein Schreiber als Text (Kennung@Absender, ohne Kennung so benannt). $ohne: das Wort fuer
  *  "ohne Kennung" - das Protokoll bleibt deutsch, der Reiter Test reicht die Sprachdatei herein. */
 function zd_wache_name(array $x, $ohne = 'ohne Kennung')
@@ -2626,13 +2677,12 @@ function zd_wache_lb_melden($text)
             . 'nur im Protokoll.', 3600);
         return false;
     }
-    notify_ext(array(
+    return meld_glocke(array(
         'PACKAGE'  => zd_paths()['plugin'],
         'NAME'     => 'zendure',
         'MESSAGE'  => (string) $text,
         'SEVERITY' => 4,
     ));
-    return true;
 }
 
 /**
@@ -2645,7 +2695,10 @@ function zd_wache_merken(array $g, $von, $ip, $art, $abgewiesen, array $w)
     $aus = array('merker' => true, 'anzahl' => 0);
     $nr = (int) $g['nr'];
     $fenster_s = 60 * (int) $w['wache_fenster_min'];
+    $jetzt = time();
     $f = zd_wache_datei($nr);
+    $gesagt_datei = zd_wache_runde_datei($nr);
+    $an = (int) $w['wache_lb_melden'] === 1;
     $erg = null;
     $unlesbar = -1;
     $fh = zd_wache_oeffnen($f);
@@ -2668,11 +2721,13 @@ function zd_wache_merken(array $g, $von, $ip, $art, $abgewiesen, array $w)
                 $m = array();
             }
             list($m2, $fenster, $melden, $neu) = zd_wache_fortschreiben($m, zd_wache_geraetekennung($g), $von, $ip,
-                $art, $abgewiesen, time(), $fenster_s);
+                $art, $abgewiesen, $jetzt, $fenster_s);
+            $m2['lb_datei'] = 1;     // ohne dieses Feld ist die Runde im Merker schon gemeldet
             $inhalt = (string) json_encode($m2);
             if ($inhalt !== '' && @ftruncate($fh, 0) && @rewind($fh)
                     && @fwrite($fh, $inhalt) === strlen($inhalt) && @fflush($fh)) {
-                $erg = array($fenster, $melden, $neu);
+                $erg = array($fenster, $melden, zd_wache_lb_runde($gesagt_datei, $an && (!isset($m['geraet']) || $m['geraet'] === $m2['geraet']), $m2, $jetzt,
+                    empty($m['lb_datei']) && !empty($m['runde']) && meld_merker_lesen($gesagt_datei) === '' ? explode('|', (string) $m['runde']) : array()));
             }
             @flock($fh, LOCK_UN);
         }
@@ -2692,16 +2747,15 @@ function zd_wache_merken(array $g, $von, $ip, $art, $abgewiesen, array $w)
         $aus['merker'] = false;
         return $aus;
     }
-    list($fenster, $melden, $neu) = $erg;
+    list($fenster, $melden, $gesagt) = $erg;
     $aus['anzahl'] = count($fenster);
     if ($melden) {
         $text = 'Schreiber-Wache, Geraet ' . $nr . ' (' . $g['name'] . '): ' . count($fenster)
               . ' Schreiber in den letzten ' . (int) $w['wache_fenster_min'] . ' min - ' . zd_wache_text($fenster)
               . ((int) $w['wache_sperren_ein'] === 1 ? '.' : '. Nichts abgewiesen (Sperren aus).');
         zd_log($text);
-        if ($neu && (int) $w['wache_lb_melden'] === 1) {
-            zd_wache_lb_melden($text);
-        }
+        $runde = explode('|', $m2['runde']);
+        if ($an && array_diff($runde, $gesagt) && zd_wache_lb_melden($text)) { zd_wache_lb_runde($gesagt_datei, true, $m2, $jetzt, $runde); }
     }
     return $aus;
 }
@@ -2735,6 +2789,8 @@ function zd_wache_anwenden(array $g, $aktion, $von, $trocken)
         if (!$m['merker']) {
             $zusatz .= ';WACHE=MERKER';
         }
+    } elseif (!$trocken) {
+        zd_wache_lb_runde(zd_wache_runde_datei($g['nr']), false, array(), time());
     }
     return array($abweisen, $zusatz);
 }
@@ -2826,6 +2882,7 @@ function zd_wache_aufraeumen()
             $bleibt = !is_array($m) || !isset($m['geraet']) || (string) $m['geraet'] === zd_wache_geraetekennung($ger[$nr]);
         }
         if (!$bleibt && @unlink($f)) {
+            meld_merker_schreiben(zd_wache_runde_datei($nr), '');
             $weg++;
         }
     }
@@ -3477,12 +3534,13 @@ function zd_gateway_fassung()
 
 /* ---------------- Befund fuer die Meldungen (zd_melden()) ----------------
  *
- * Der Healthcheck liest zd_gesund_lage().
+ * Der Healthcheck liest zd_gesund_lage(); ob Geraete schweigen, sagt beiden
+ * zd_stumm_lage(). "anlauf": noch nicht lange genug beobachtet, kein Befund.
  *
  * Die Statuswerte sind die von LoxBerry: 3 Fehler, 4 Warnung, 5 in Ordnung,
  * 6 Hinweis.
  */
-function zd_befund()
+function zd_befund($jetzt = null)
 {
     $cfg = zd_config();
     $geraete = zd_geraete();
@@ -3507,20 +3565,21 @@ function zd_befund()
             ? array('status' => 3, 'kurz' => 'dienst_tot', 'text' => zd_t('BEFUND.DIENST_TOT'))
             : array('status' => 6, 'kurz' => 'dienst_aus', 'text' => zd_t('BEFUND.DIENST_AUS'));
     }
-    $stumm = array();
-    foreach ($werte as $nr => $w) {
-        if (empty($w['ok'])) {
-            $stumm[] = $w['name'] . ' (' . $nr . ')';
-        }
+    $l = zd_stumm_lage($cfg, $geraete, $jetzt);
+    if ($l['urteil'] !== null && $l['urteil'][0] === 6) {
+        return array('status' => 6, 'kurz' => 'anlauf', 'text' => $l['urteil'][1]);
     }
-    if ($stumm && count($stumm) === count($werte)) {
-        return array('status' => 3, 'kurz' => 'alle_stumm',
+    $stumm = array();
+    foreach ($l['stumm'] as $nr => $name) { $stumm[] = $name . ' (' . $nr . ')'; }
+    $wer = array_values(array_map('zd_meld_kennung', array_intersect_key($geraete, $l['stumm'])));
+    if ($l['urteil'] !== null && $l['alle']) {
+        return array('status' => 3, 'kurz' => 'alle_stumm', 'geraete' => $wer,
                      'text' => sprintf(zd_t('BEFUND.ALLE_STUMM'), implode(', ', $stumm)));
     }
-    if ($stumm) {
-        return array('status' => 4, 'kurz' => 'teils_stumm',
+    if ($l['urteil'] !== null) {
+        return array('status' => 4, 'kurz' => 'teils_stumm', 'geraete' => $wer,
                      'text' => sprintf(zd_t('BEFUND.TEILS_STUMM'),
-                                       implode(', ', $stumm), count($werte)));
+                                       implode(', ', $stumm), count($geraete)));
     }
     $m = zd_mqtt_zustand();
     if (!empty($cfg['mqtt_ein']) && !$m['autostart']) {
@@ -3532,12 +3591,53 @@ function zd_befund()
 }
 
 /**
- * Melden - aber nur, wenn sich der Befund GEAENDERT hat.
+ * Schweigen Geraete? Eine Regel fuer Healthcheck und Meldung. stumm: Nr => Name, alle: kein einziges liefert,
+ * alter: juengster Wert in s, urteil: null oder array(Stufe, Satz). Stufe 6, solange Dienst, LoxBerry oder der
+ * Eintrag eines Geraets, das noch nie geantwortet hat, juenger sind als die Frist.
+ */
+function zd_stumm_lage(array $cfg, array $geraete, $werte = null)
+{
+    $p = zd_paths();
+    $frist = zd_geraete_frist($cfg['intervall']);
+    if (!is_array($werte)) { $werte = zd_werte_jetzt($cfg); }
+    $eintrag = gesund_dateialter($p['config']);
+    $jung = -1;
+    $stumm = array();
+    $neu = array();
+    foreach ($geraete as $n => $g) {
+        $a = isset($werte[$n]) ? (int) $werte[$n]['alter'] : -1;
+        if ($a >= 0 && ($jung < 0 || $a < $jung)) { $jung = $a; }
+        if ($a < 0 && $eintrag >= 0 && $eintrag <= $frist) { $neu[$n] = $g['name']; }
+        elseif ($a < 0 || $a > $frist) { $stumm[$n] = $g['name']; }
+    }
+    $seit = gesund_dateialter($p['datadir'] . '/dienst.pid');
+    $hinweis = $neu ? array(6, sprintf(zd_t('GESUND.NEU'), gesund_aufzaehlung($neu))) : null;
+    $u = $jung < 0 && !$stumm ? $hinweis : gesund_b_alter('ABRUF', $jung, $frist, null, $seit);
+    $alle = $u !== null;
+    if ($u === null && $stumm && $seit >= 0 && $seit <= $frist) {
+        $u = array(6, gesund_t('SEIT_START', gesund_dauer($seit), gesund_b_stumm($stumm)[1]));
+    }
+    if ($u === null) { $u = gesund_b_stumm($stumm); }
+    return array('stumm' => $stumm, 'alle' => $alle, 'alter' => $jung, 'urteil' => $u === null ? $hinweis : $u);
+}
+
+/** Der zuletzt gemeldete Befund: array(Kuerzel, Kennungen der stummen Geraete). $neu ("teils_stumm g1,g2") schreibt ihn. */
+function zd_befund_merker($neu = null)
+{
+    $f = zd_paths()['datadir'] . '/.befund';
+    if ($neu === null) { $neu = meld_merker_lesen($f); } else { meld_merker_schreiben($f, $neu); }
+    $t = explode(' ', $neu, 2);
+    return array($t[0], isset($t[1]) && $t[1] !== '' ? explode(',', $t[1]) : array());
+}
+
+/**
+ * Melden - aber nur, wenn sich der Befund GEAENDERT hat oder ein weiteres Geraet nicht mehr antwortet.
  *
  * Eine Meldung je Minute ist keine Meldung, sondern Rauschen; und wer sie
  * abstellt, stellt auch die echte ab. Gemerkt wird deshalb das Kuerzel des
- * letzten Befundes, nicht sein Text - der kann Zahlen enthalten, die sich in
- * jedem Durchgang aendern, und dann meldete es doch wieder jedes Mal.
+ * letzten Befundes samt den Kennungen der stummen Geraete, nicht sein Text - der
+ * kann Zahlen enthalten, die sich in jedem Durchgang aendern, und dann meldete
+ * es doch wieder jedes Mal.
  *
  * notify_ext() steckt in einer Bibliothek, die nicht jede LoxBerry-Fassung
  * gleich bestueckt. Die Wache auf function_exists gehoert dazu; ein @ hilft
@@ -3789,19 +3889,12 @@ function zd_ansage_warte($fn)
 {
     $d = zd_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $f = $d . '/ansage_warte.json';
-    $h = @fopen($f, 'c+');
-    if ($h === false) { return null; }
-    if (!flock($h, LOCK_EX)) { fclose($h); return null; }
+    $h = meld_auf($d . '/ansage_warte.json');
+    if ($h === null) { return null; }
     $alt = json_decode((string) stream_get_contents($h), true);
     list($neu, $erg) = call_user_func($fn, is_array($alt) ? $alt : array());
-    rewind($h);
-    ftruncate($h, 0);
-    fwrite($h, (string) json_encode($neu));
-    fflush($h);
-    flock($h, LOCK_UN);
+    meld_fuellen($h, $neu);
     fclose($h);
-    @chmod($f, 0600);
     return $erg;
 }
 
@@ -3897,11 +3990,11 @@ function zd_ansage_direkt($text, array $e = array(), $tts = null)
  * Der Sender: eigene Sperre, nimmt die Warteliste und spricht nach den Regeln. "aus" und "kein Ziel eingerichtet" hinterlassen keine Zeile;
  * ein gescheitertes Ziel genau eine je Aenderung (ab Werk EIN darf kein Protokoll vollaufen). Text und Token stehen nie im Protokoll.
  */
-function zd_ansage_senden($jetzt = null)
+function zd_ansage_senden($jetzt = null, $noch = 20)
 {
     $d = zd_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $fh = @fopen($d . '/ansage_senden.lock', 'c');
+    $fh = @fopen(meld_ort($d . '/ansage_senden.lock'), 'c');
     if ($fh === false || !flock($fh, LOCK_EX | LOCK_NB)) { return 'laeuft'; }
     $erg = 'nichts';
     $l = zd_ansage_warte(function ($alt) { return array(array(), $alt); });
@@ -3910,6 +4003,7 @@ function zd_ansage_senden($jetzt = null)
     foreach (is_array($l) ? $l : array() as $e) {
         if (is_array($e) && isset($e['zeit']) && $jetzt - (int) $e['zeit'] <= ZD_ANSAGE_HOECHSTALTER) { $frisch[] = $e; }
     }
+    $frisch = meld_ueberholt($frisch);
     if ($frisch) {
         $conf = zd_ansage_cfg();
         zd_ansage_token_pflegen($conf);
@@ -3923,43 +4017,94 @@ function zd_ansage_senden($jetzt = null)
             $lage = $a['r']['stand'] === 1 ? 'gesprochen' : ansage_kurz($a['r']);
             if ($a['r']['stand'] === 1 || (string) @file_get_contents($merk) !== $lage) { zd_log('Ansage: ' . ansage_regel_kurz($a)); }
             @file_put_contents($merk, $lage);
-        } elseif ($a['regel'] !== 'AUS' && $a['regel'] !== 'KEIN_ZIEL') {
+        } elseif (!in_array($a['regel'], array('AUS', 'KEIN_ZIEL', 'KEIN_TEXT'), true)) {     // KEIN_TEXT: alles war nur fuer SignalBot
             zd_log('Ansage entfaellt: ' . ansage_regel_kurz($a));
         }
     }
     flock($fh, LOCK_UN);
     fclose($fh);
+    // was waehrend des Sendens dazukam, traf auf die Sperre
+    if ($noch > 0 && zd_ansage_warte(function ($alt) { return array($alt, count($alt)); })) { zd_ansage_senden($jetzt, $noch - 1); }
     return $erg;
 }
 
-/** Aus zd_melden(): der Befund hat gewechselt. Stoerung = alles ausser ok und "keine Geraete"/"Dienst aus" (gewollt). Rueckgabe: das Ergebnis von zd_ansage_legen(). */
-function zd_ansage_befund($vorher, array $befund)
+/** Der Satz zum Schluessel stoerung|<Kuerzel>[|<Nummern weiterer Geraete>], '' = keine Stoerung ("keine Geraete" und "Dienst aus" sind gewollt). */
+function zd_ansage_satz($s)
+{
+    $saetze = array('alle_stumm' => 'SATZ_STUMM', 'teils_stumm' => 'SATZ_TEILS', 'dienst_tot' => 'SATZ_DIENST', 'gateway_aus' => 'SATZ_GATEWAY');
+    $t = explode('|', $s);
+    return isset($saetze[$t[1]]) ? zd_t('ANSAGEPLUGIN.' . (isset($t[2]) ? 'SATZ_WEITERER' : $saetze[$t[1]])) : '';
+}
+
+/** Aus zd_melden(): der Befund hat gewechselt, oder $weitere (Nummern) antworten auch nicht mehr. Rueckgabe: das Ergebnis von zd_ansage_legen(). */
+function zd_ansage_befund($vorher, array $befund, array $weitere = array())
 {
     if (!zd_ansage_anlass_an('befund')) { return 'aus'; }
-    $saetze = array('alle_stumm' => 'SATZ_STUMM', 'teils_stumm' => 'SATZ_TEILS', 'dienst_tot' => 'SATZ_DIENST', 'gateway_aus' => 'SATZ_GATEWAY');
-    $k = (string) $befund['kurz'];
-    if (isset($saetze[$k])) {
-        return zd_ansage_legen(array(array('schluessel' => 'stoerung|' . $k, 'text' => zd_t('ANSAGEPLUGIN.' . $saetze[$k]))));
+    $s = 'stoerung|' . $befund['kurz'] . ($weitere ? '|' . implode(',', $weitere) : '');
+    if (zd_ansage_satz($s) !== '') {
+        zd_meld_nachholen($s, 2, time());
+        return zd_ansage_legen(array(array('anlass' => 'befund', 'schluessel' => $s, 'text' => zd_ansage_satz($s))));
     }
-    if ($k === 'ok' && isset($saetze[(string) $vorher])) {
-        return zd_ansage_legen(array(array('schluessel' => 'wieder', 'text' => zd_t('ANSAGEPLUGIN.SATZ_WIEDER'), 'nur_nach' => 'stoerung|' . (string) $vorher)));
+    if ($befund['kurz'] === 'ok' && zd_ansage_satz('stoerung|' . $vorher) !== '') {
+        return zd_ansage_legen(array(array('anlass' => 'befund', 'schluessel' => 'wieder', 'text' => zd_t('ANSAGEPLUGIN.SATZ_WIEDER'), 'nur_nach' => 'stoerung|' . (string) $vorher)));
     }
     return 'nichts';
 }
 
+/** Fiel eine Stoerung in die Sperre und haelt sie an: die Wege, auf denen sie jetzt noch einmal zu legen ist (meld_nachholen()). */
+function zd_meld_nachholen($s, $stand, $jetzt)
+{
+    if (!function_exists('meld_nachholen')) { return ''; }
+    $d = zd_paths()['datadir'];
+    return meld_nachholen($s, $stand, $jetzt, $d, function () use ($d) {
+        $c = zd_ansage_cfg();
+        return array('block' => zd_meld_block($c), 'm' => zd_meld_block($c)['sperre_min'], 'a' => zd_ansage_regeln($c)['sperre_min'], 'ordner' => $d, 'anlass' => 'befund',
+            'ansage' => zd_ansage_anlass_sprache('befund', $c) && ansage_hoerbar(zd_tts($c), zd_ansage_regeln($c), zd_ansage_k()));
+    });
+}
+
+/** Aus zd_melden(), in jedem Takt: die Stoerungen, die auf das Ende der Sperre warten ('o' in meldung_stand.json), gegen den Befund halten. */
+function zd_ansage_wartende(array $befund, array $stumm)
+{
+    $st = json_decode((string) @file_get_contents(meld_ort(zd_paths()['datadir'] . '/meldung_stand.json')), true);
+    foreach (isset($st['o']) && is_array($st['o']) ? array_keys($st['o']) : array() as $s) {
+        $t = explode('|', $s);
+        $haelt = $t[1] === $befund['kurz'] && (!isset($t[2]) || array_intersect(explode(',', $t[2]), $stumm)) && zd_ansage_anlass_an('befund');
+        $weg = zd_meld_nachholen($s, $haelt ? 1 : 0, time());
+        if ($weg !== '') { zd_ansage_legen(array(array('anlass' => 'befund', 'schluessel' => $s, 'text' => zd_ansage_satz($s), 'weg' => $weg))); }
+    }
+}
+
 function zd_melden(array $befund)
 {
-    $f = zd_paths()['datadir'] . '/.befund';
-    $vorher = is_file($f) ? trim((string) @file_get_contents($f)) : '';
-    if ($vorher === $befund['kurz']) {
+    if ($befund['kurz'] === 'anlauf') {
         return false;
     }
-    @file_put_contents($f, $befund['kurz']);
-    if ($vorher === '') {
-        return false;      // der erste Befund ueberhaupt ist keine Aenderung
+    list($vorher, $bekannt) = zd_befund_merker();
+    $stumm = isset($befund['geraete']) ? $befund['geraete'] : array();
+    sort($stumm);
+    if ($bekannt && $stumm && !array_diff($stumm, $bekannt) && ($befund['kurz'] === 'alle_stumm' || $stumm === $bekannt)) {
+        $befund['kurz'] = $vorher;     // dieselben Geraete, nur die Liste darum herum ist eine andere
+    }
+    zd_ansage_wartende($befund, $stumm);
+    $gleich = $vorher === $befund['kurz'];
+    if ($gleich && $stumm === $bekannt) {
+        return false;
+    }
+    $weitere = $gleich && $bekannt ? array_values(array_diff($stumm, $bekannt)) : array();
+    zd_befund_merker(trim($befund['kurz'] . ' ' . implode(',', $stumm)));
+    $stoerung = in_array((int) $befund['status'], array(3, 4), true);
+    if (!$stoerung && $bekannt && !array_intersect($bekannt, array_map('zd_meld_kennung', zd_geraete()))) {
+        return false;      // die gemeldeten Geraete sind ausgetragen
+    }
+    if (($gleich && !$weitere) || ($vorher === '' && !$stoerung)) {
+        return false;
     }
     zd_log('Befund gewechselt: ' . $vorher . ' -> ' . $befund['kurz'] . ' (' . $befund['text'] . ')');
-    zd_ansage_befund($vorher, $befund);     // 0.9.40
+    zd_ansage_befund($vorher, $befund, $weitere);     // 0.9.40
+    if (!$stoerung && ($befund['kurz'] !== 'ok' || $vorher === 'keine_geraete' || $vorher === 'dienst_aus')) {
+        return false;      // eingerichtet, ausgetragen oder angehalten: gewollt
+    }
     /* loxberry_log.php nachladen - weder der Cron noch die Oberflaeche
      * laden sie von selbst.
      *
@@ -3986,13 +4131,12 @@ function zd_melden(array $befund)
              . 'erreichbar (' . ($zd_liblog !== '' ? $zd_liblog : 'keine LoxBerry-Wurzel') . ').');
         return false;
     }
-    notify_ext(array(
+    return meld_glocke(array(
         'PACKAGE' => zd_paths()['plugin'],
         'NAME'    => 'zendure',
         'MESSAGE' => $befund['text'],
         'SEVERITY' => ((int) $befund['status'] === 3) ? 3 : (((int) $befund['status'] === 4) ? 4 : 6),
-    ));
-    return true;
+    ), zd_paths()['datadir']);
 }
 
 /* ---------------- Verlauf ---------------- */
@@ -6829,23 +6973,15 @@ function zd_gesund_lage()
     $geraete = zd_geraete($cfg);
     $b = array($geraete ? gesund_b_rechte($p['config']) : null);
     $jung = -1;
+    $stumm = $geraete ? zd_stumm_lage($cfg, $geraete) : null;
     if (!$geraete) { $b[] = gesund_b_einrichten(zd_t('GESUND.KEIN_GERAET')); }
     if ($geraete) {
         $laeuft = zd_dienst_pid() > 0;
         $b[] = gesund_b_dienst(zd_dienst_soll() === 1 || zd_start_gescheitert(), $laeuft);
-        $frist = zd_geraete_frist($cfg['intervall']);
-        $werte = zd_werte_jetzt($cfg);
-        $stumm = array();
-        foreach ($geraete as $n => $g) {
-            $a = isset($werte[$n]) ? (int) $werte[$n]['alter'] : -1;
-            if ($a >= 0 && ($jung < 0 || $a < $jung)) { $jung = $a; }
-            if ($a < 0 || $a > $frist) { $stumm[] = $g['name']; }
-        }
+        $jung = $stumm['alter'];
         if ($laeuft) {
             $seit = gesund_dateialter($p['datadir'] . '/dienst.pid');
-            $alt = gesund_b_alter('ABRUF', $jung, $frist, null, $seit);
-            $b[] = $alt;
-            if ($alt === null && ($seit < 0 || $seit > $frist)) { $b[] = gesund_b_stumm($stumm); }
+            $b[] = $stumm['urteil'];
             if (!empty($cfg['haus_speicher_ein']) && !empty($cfg['mqtt_ein'])) {
                 list($stand, $text) = zd_haus_testzeile($cfg);
                 $an = gesund_laufzeit();

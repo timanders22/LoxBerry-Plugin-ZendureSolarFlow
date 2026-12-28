@@ -635,6 +635,19 @@ function zd_mqtt_an_geraet(array $g, $themenrest, array $inhalt)
  * Zustand je Geraet
  * ------------------------------------------------------------------ */
 
+/** Jeder Zustand bleibt bei seinem Geraet, auch wenn es eine andere Nummer bekommt; ein neues Geraet beginnt leer. */
+function zd_zustaende_zuordnen(array $geraete)
+{
+    $alt = $GLOBALS['zd_zustaende'];
+    $je = array_column($alt, null, 'geraet');
+    $GLOBALS['zd_zustaende'] = array();
+    foreach ($geraete as $nr => $g) {
+        $k = zd_meld_kennung($g);
+        $z = isset($je[$k]) ? $je[$k] : (isset($alt[$nr]) && !isset($alt[$nr]['geraet']) ? $alt[$nr] : array('eigenschaften' => array(), 'packs' => array(), 'ts' => 0));
+        $GLOBALS['zd_zustaende'][$nr] = array('geraet' => $k) + $z;
+    }
+}
+
 /** Eine Antwort (HTTP oder MQTT) in den Zustand eines Geraets einmischen. */
 function zd_zustand_mischen($nr, array $payload)
 {
@@ -2096,7 +2109,7 @@ function zd_abbild_schreiben(array $geraete, array $cfg)
     ));
     zd_json_schreiben($p['datadir'] . '/cache.json', array(
         'ts'       => time(),
-        'zustaende' => $GLOBALS['zd_zustaende'],
+        'zustaende' => array_filter($GLOBALS['zd_zustaende'], function ($z) { return $z['eigenschaften'] || $z['packs']; }),
     ));
 
     if (!empty($cfg['mqtt_ein'])) {
@@ -2146,6 +2159,12 @@ function zd_zustand_datei_schreiben(array $felder)
 /** Einen Abrufdurchgang fahren. */
 function zd_durchgang(array $geraete, array $cfg)
 {
+    static $zuletzt = 0;     // Uhr zurueckgestellt: das Alter der letzten Antworten bleibt
+    $um = max(0, $zuletzt - time());
+    $zuletzt = time();
+    foreach ($um > 0 ? array_keys($GLOBALS['zd_zustaende']) : array() as $nr) {
+        if (!empty($GLOBALS['zd_zustaende'][$nr]['ts'])) { $GLOBALS['zd_zustaende'][$nr]['ts'] = max(1, $GLOBALS['zd_zustaende'][$nr]['ts'] - $um); }
+    }
     $fehler = array();
     foreach ($geraete as $nr => $g) {
         if ($g['art'] === 'http') {
@@ -2174,10 +2193,11 @@ function zd_durchgang(array $geraete, array $cfg)
     // messen. Er steht NACH dem Abruf, damit er mit frisch gelesenen Werten
     // vergleicht und nicht mit denen des vorigen Durchgangs.
     zd_satztest_schritt($geraete, $cfg);
-    zd_abbild_schreiben($geraete, $cfg);
+    $werte = zd_abbild_schreiben($geraete, $cfg);
     /* Gemeldet wird nur bei WECHSEL; eine Meldung je Durchgang waere Rauschen,
      * und wer sie abstellt, stellt auch die echte ab. */
-    zd_melden(zd_befund());
+    meld_glocke(null, zd_paths()['datadir'], zd_paths()['home'] . '/libs/phplib/loxberry_log.php');     // was der Webserver nicht annahm
+    zd_melden(zd_befund($werte));
 
     zd_zustand_datei_schreiben(array(
         'fehler'   => implode(' | ', $fehler),
@@ -2226,6 +2246,7 @@ function zd_dienst_schleife($einmal = false)
     if (isset($alt['zustaende']) && is_array($alt['zustaende'])) {
         $GLOBALS['zd_zustaende'] = $alt['zustaende'];
     }
+    zd_zustaende_zuordnen($geraete);
 
     // Verlauf und Sollmerker liegen seit 0.9.9 neben dem Datenordner, damit
     // sie ein Update ueberstehen. Wer von 0.9.8 kommt, hat sie noch am alten
@@ -2277,6 +2298,7 @@ function zd_dienst_schleife($einmal = false)
                 zd_log('Die Geraeteliste hat sich geaendert - Horcher wird erneuert.');
                 zd_horcher_beenden();
                 $geraete = $neu;
+                zd_zustaende_zuordnen($geraete);
                 $GLOBALS['zd_horcher_wartezeit'] = 0;
                 $GLOBALS['zd_horcher_naechster'] = 0;
                 zd_horcher_sicherstellen($geraete);
